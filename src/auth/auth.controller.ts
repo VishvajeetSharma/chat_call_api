@@ -1,0 +1,87 @@
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
+import { AuthService } from './auth.service';
+import { AdminLoginDto } from './dto/admin-login.dto';
+import { UserLoginDto } from './dto/user-login.dto';
+import { LoginResponseDto } from './dto/login-response.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { ActorTypesGuard } from './guards/actor-types.guard';
+import { ActorTypes } from './decorators/actor-types.decorator';
+import { CurrentActor } from './decorators/current-actor.decorator';
+import { CurrentActorPayload } from './strategies/jwt.strategy';
+import { ActorType } from '../common/enums';
+
+@ApiTags('Auth')
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  @Post('admin/login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin login' })
+  @ApiOkResponse({ description: 'Login successful', type: LoginResponseDto })
+  @ApiBadRequestResponse({ description: 'Validation failed' })
+  @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
+  @ApiForbiddenResponse({ description: 'Account not active / not verified' })
+  async adminLogin(@Body() dto: AdminLoginDto): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
+    const result = await this.authService.loginAdmin(dto);
+    return { success: true, message: 'Admin login successful', data: result };
+  }
+
+  @Post('user/login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'User login' })
+  @ApiOkResponse({ description: 'Login successful', type: LoginResponseDto })
+  @ApiBadRequestResponse({ description: 'Validation failed' })
+  @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
+  @ApiForbiddenResponse({ description: 'Account blocked / deleted / mobile not verified / pending admin verification' })
+  async userLogin(@Body() dto: UserLoginDto): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
+    const result = await this.authService.loginUser(dto);
+    return { success: true, message: 'User login successful', data: result };
+  }
+
+  @Post('admin/refresh')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Exchange a valid admin refresh token for a new access/refresh token pair' })
+  @ApiOkResponse({ description: 'Token refreshed successfully', type: LoginResponseDto })
+  @ApiUnauthorizedResponse({ description: 'Invalid or expired refresh token' })
+  async refreshAdminToken(
+    @Body() dto: RefreshTokenDto,
+  ): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
+    const result = await this.authService.refreshAdminToken(dto);
+    return { success: true, message: 'Token refreshed successfully', data: result };
+  }
+
+  @Post('admin/logout')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, ActorTypesGuard)
+  @ActorTypes(ActorType.ADMIN)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Logout the current admin (revokes their stored refresh token)' })
+  @ApiOkResponse({ description: 'Logged out successfully' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  async logoutAdmin(@CurrentActor() actor: CurrentActorPayload): Promise<{ success: boolean; message: string }> {
+    await this.authService.logoutAdmin(actor.id);
+    return { success: true, message: 'Logged out successfully' };
+  }
+
+  @Get('profile')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: "Get the current authenticated actor's own profile (admin or user)" })
+  @ApiOkResponse({ description: 'Profile fetched successfully' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  async getProfile(@CurrentActor() actor: CurrentActorPayload) {
+    const profile = await this.authService.getProfile(actor);
+    return { success: true, message: 'Profile fetched successfully', data: profile };
+  }
+}
