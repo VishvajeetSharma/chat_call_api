@@ -1,5 +1,4 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
 import { IsEnum, IsIn, IsOptional } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { SubscriptionStatus } from '../../common/enums';
@@ -18,9 +17,4 @@ export class ListSubscriptionsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsEnum(SubscriptionStatus)
   status?: SubscriptionStatus;
-
-  @ApiPropertyOptional({ description: 'Include soft-deleted subscriptions (admin only)', default: false })
-  @IsOptional()
-  @Type(() => Boolean)
-  include_deleted?: boolean;
 }

@@ -43,7 +43,14 @@ async function bootstrap() {
   app.enableCors();
 
   const config = new DocumentBuilder()
-    .setTitle('Call App API')
+    .setTitle('Connecto API')
+    .setDescription(
+      'NestJS + PostgreSQL + Prisma API implementing: admin auth (login, refresh, logout, ' +
+        'profile, change password) with failed-login lockout; user registration & mobile ' +
+        'verification; role-aware user listing with gender-based discovery rules and block ' +
+        'exclusion; user-to-user blocking; master usage-token config; subscription plans; and ' +
+        'user subscriptions with token balance tracking.',
+    )
     .setVersion('1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'access-token')
     .build();

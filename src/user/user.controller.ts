@@ -56,25 +56,25 @@ export class UserController {
 
   @Get('check-username')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Check whether a user_name is already taken' })
+  @ApiOperation({ summary: 'Check whether a username is already taken' })
   @ApiOkResponse({ description: 'Existence check result', type: ExistenceCheckResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
   async checkUsername(
     @Query() query: CheckUsernameDto,
   ): Promise<{ success: boolean; message: string; data: ExistenceCheckResponseDto }> {
-    const result = await this.userService.checkUsernameExists(query.user_name);
+    const result = await this.userService.checkUsernameExists(query.username);
     return { success: true, message: 'Username availability checked', data: result };
   }
 
   @Get('check-mobile')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Check whether a mobile_number is already registered' })
+  @ApiOperation({ summary: 'Check whether a mobile number is already registered' })
   @ApiOkResponse({ description: 'Existence check result', type: ExistenceCheckResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
   async checkMobile(
     @Query() query: CheckMobileDto,
   ): Promise<{ success: boolean; message: string; data: ExistenceCheckResponseDto }> {
-    const result = await this.userService.checkMobileExists(query.mobile_number);
+    const result = await this.userService.checkMobileExists(query.mobile);
     return { success: true, message: 'Mobile number availability checked', data: result };
   }
 
@@ -87,19 +87,20 @@ export class UserController {
     schema: {
       type: 'object',
       properties: {
-        user_name: { type: 'string', example: 'john_doe' },
+        username: { type: 'string', example: 'john_doe' },
         full_name: { type: 'string', example: 'John Doe' },
-        mobile_number: { type: 'string', example: '+919876543210' },
+        mobile: { type: 'string', example: '+919876543210' },
         gender: { type: 'string', enum: ['male', 'female', 'other'] },
         password: { type: 'string', example: 'StrongP@ss123' },
+        bio: { type: 'string' },
         profile_picture: { type: 'string', format: 'binary', description: 'Optional image file' },
       },
-      required: ['user_name', 'full_name', 'mobile_number', 'gender', 'password'],
+      required: ['username', 'full_name', 'mobile', 'gender', 'password'],
     },
   })
   @ApiCreatedResponse({ description: 'User created successfully', type: UserResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
-  @ApiConflictResponse({ description: 'user_name or mobile_number already exists' })
+  @ApiConflictResponse({ description: 'username or mobile already exists' })
   async create(
     @Body() dto: CreateUserDto,
     @UploadedFile() file?: Express.Multer.File,
@@ -112,17 +113,17 @@ export class UserController {
   @Patch('verify-mobile')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Mark a user\'s mobile number as verified',
+    summary: "Mark a user's mobile number as verified",
     description:
       'The OTP itself is verified on the frontend; this endpoint only records the outcome ' +
       'by flipping is_mobile_verified to true.',
   })
   @ApiOkResponse({ description: 'Mobile number verified', type: UserResponseDto })
-  @ApiNotFoundResponse({ description: 'No user found with this mobile_number' })
+  @ApiNotFoundResponse({ description: 'No user found with this mobile number' })
   async verifyMobile(
     @Body() dto: VerifyMobileDto,
   ): Promise<{ success: boolean; message: string; data: UserResponseDto }> {
-    const user = await this.userService.verifyMobile(dto.mobile_number);
+    const user = await this.userService.verifyMobile(dto.mobile);
     return { success: true, message: 'Mobile number verified successfully', data: user };
   }
 
@@ -164,11 +165,11 @@ export class UserController {
   @ApiOperation({
     summary: 'List users (visibility depends on the requesting role)',
     description:
-      'Admin: sees all users, with optional is_verified/is_active/is_deleted/is_blocked filters. ' +
-      "User: never sees their own gender bucket (an M- user sees female+other, etc.), only " +
-      'ever sees users that are verified, active, not deleted and not blocked, and never sees ' +
-      'themselves or anyone in a blocking relationship with them (either direction) — all ' +
-      'enforced server-side regardless of query params.',
+      'Admin: sees all users, with an optional status filter. ' +
+      'User: never sees their own gender bucket (a male user sees female+other, etc.), only ' +
+      'ever sees users with status=verified, and never sees themselves or anyone in a ' +
+      'blocking relationship with them (either direction) — all enforced server-side ' +
+      'regardless of query params.',
   })
   @ApiOkResponse({ description: 'Paginated list of users' })
   @ApiForbiddenResponse({ description: 'Requires a valid admin or user token' })
@@ -181,10 +182,11 @@ export class UserController {
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Admin verifies/approves a user (sets is_verified and is_active to true)' })
+  @ApiOperation({ summary: 'Admin approves a pending_verification user (status -> verified)' })
   @ApiOkResponse({ description: 'User verified successfully', type: UserResponseDto })
   @ApiForbiddenResponse({ description: 'Only admins can verify users' })
   @ApiNotFoundResponse({ description: 'User not found' })
+  @ApiConflictResponse({ description: 'User is not pending verification' })
   async verifyUser(@Param('id') id: string): Promise<{ success: boolean; message: string; data: UserResponseDto }> {
     const user = await this.userService.verifyByAdmin(id);
     return { success: true, message: 'User verified successfully', data: user };
@@ -211,7 +213,7 @@ export class UserController {
   @UseInterceptors(FileInterceptor('profile_picture', imageUploadOptions(PROFILE_PICTURE_SUBFOLDER)))
   @ApiBearerAuth('access-token')
   @ApiConsumes('multipart/form-data')
-  @ApiOperation({ summary: "Update any user's profile fields / approval flags (admin only)" })
+  @ApiOperation({ summary: "Update any user's profile fields (admin only)" })
   @ApiBody({
     schema: {
       type: 'object',
@@ -219,8 +221,6 @@ export class UserController {
         full_name: { type: 'string' },
         bio: { type: 'string' },
         gender: { type: 'string', enum: ['male', 'female', 'other'] },
-        is_verified: { type: 'boolean' },
-        is_active: { type: 'boolean' },
         profile_picture: { type: 'string', format: 'binary', description: 'Optional image file' },
       },
     },
@@ -242,11 +242,11 @@ export class UserController {
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Block a user platform-wide (admin only)' })
+  @ApiOperation({ summary: 'Block a user platform-wide (admin only) — status -> blocked' })
   @ApiOkResponse({ description: 'User blocked successfully', type: AdminUserResponseDto })
   @ApiForbiddenResponse({ description: 'Only admins can access this endpoint' })
   @ApiNotFoundResponse({ description: 'User not found' })
-  @ApiConflictResponse({ description: 'User is already blocked' })
+  @ApiConflictResponse({ description: 'User is already blocked or is deleted' })
   async blockByAdmin(
     @Param('id') id: string,
     @Body() dto: BlockUserByAdminDto,
@@ -259,7 +259,7 @@ export class UserController {
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Unblock a user (admin only)' })
+  @ApiOperation({ summary: 'Unblock a user (admin only) — status -> verified' })
   @ApiOkResponse({ description: 'User unblocked successfully', type: AdminUserResponseDto })
   @ApiForbiddenResponse({ description: 'Only admins can access this endpoint' })
   @ApiNotFoundResponse({ description: 'User not found' })
@@ -275,7 +275,7 @@ export class UserController {
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Restore a soft-deleted user (admin only)' })
+  @ApiOperation({ summary: 'Restore a soft-deleted user (admin only) — status -> pending_verification' })
   @ApiOkResponse({ description: 'User restored successfully', type: AdminUserResponseDto })
   @ApiForbiddenResponse({ description: 'Only admins can access this endpoint' })
   @ApiNotFoundResponse({ description: 'User not found' })
@@ -292,7 +292,7 @@ export class UserController {
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Soft-delete a user (admin only)' })
+  @ApiOperation({ summary: 'Soft-delete a user (admin only) — status -> deleted' })
   @ApiOkResponse({ description: 'User deleted successfully' })
   @ApiForbiddenResponse({ description: 'Only admins can access this endpoint' })
   @ApiNotFoundResponse({ description: 'User not found' })

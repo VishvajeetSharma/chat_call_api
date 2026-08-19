@@ -5,16 +5,16 @@ export class UpdateAdminProfileDto {
   @ApiPropertyOptional({ example: 'Jane Doe' })
   @IsOptional()
   @IsString()
-  @MaxLength(150)
+  @MaxLength(100)
   full_name?: string;
 
   @ApiPropertyOptional({ example: '+919876543210' })
   @IsOptional()
   @IsString()
   @Matches(/^\+?[0-9]{7,15}$/, {
-    message: 'mobile_number must be a valid phone number (7-15 digits, optional leading +)',
+    message: 'mobile must be a valid phone number (7-15 digits, optional leading +)',
   })
-  mobile_number?: string;
+  mobile?: string;
 
   @ApiPropertyOptional({ example: 'jane@example.com' })
   @IsOptional()

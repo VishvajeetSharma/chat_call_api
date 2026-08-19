@@ -3,8 +3,8 @@ import { IsBoolean, IsDateString, IsEnum, IsInt, IsOptional, Min } from 'class-v
 import { PaymentStatus, SubscriptionStatus } from '../../common/enums';
 
 // Admin-only edits to an existing subscription. Purchase-time fields (user_id, plan_id,
-// amount_paid, payment_method) are immutable after creation — use cancel/status transitions
-// or create a new subscription instead of mutating purchase history.
+// amount_paid, payment_method) are immutable after creation — use status transitions or
+// create a new subscription instead of mutating purchase history.
 export class UpdateSubscriptionDto {
   @ApiPropertyOptional({ enum: SubscriptionStatus })
   @IsOptional()

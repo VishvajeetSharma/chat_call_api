@@ -48,7 +48,7 @@ export class AdminController {
   @ApiOperation({ summary: 'Create a new admin user' })
   @ApiCreatedResponse({ description: 'Admin created successfully', type: AdminResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
-  @ApiConflictResponse({ description: 'mobile_number or email already exists' })
+  @ApiConflictResponse({ description: 'mobile or email already exists' })
   async create(@Body() dto: CreateAdminDto): Promise<{ success: boolean; message: string; data: AdminResponseDto }> {
     const admin = await this.adminService.create(dto);
     return {
@@ -70,7 +70,7 @@ export class AdminController {
       type: 'object',
       properties: {
         full_name: { type: 'string' },
-        mobile_number: { type: 'string' },
+        mobile: { type: 'string' },
         email: { type: 'string' },
         profile_picture: { type: 'string', format: 'binary', description: 'Optional image file' },
       },
@@ -78,7 +78,7 @@ export class AdminController {
   })
   @ApiOkResponse({ description: 'Profile updated successfully', type: AdminResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
-  @ApiConflictResponse({ description: 'mobile_number or email already exists' })
+  @ApiConflictResponse({ description: 'mobile or email already exists' })
   @ApiForbiddenResponse({ description: 'Only admins can access this endpoint' })
   async updateProfile(
     @CurrentActor() actor: CurrentActorPayload,

@@ -6,5 +6,5 @@ export class ChangePlanStatusDto {
   @ApiProperty({ enum: PlanStatus, example: PlanStatus.ACTIVE })
   @IsEnum(PlanStatus, { message: 'status must be one of: active, inactive, deleted' })
   @IsNotEmpty({ message: 'status is required' })
-  status: PlanStatus;
+  status!: PlanStatus;
 }

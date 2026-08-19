@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -19,6 +19,7 @@ import { ActorTypes } from './decorators/actor-types.decorator';
 import { CurrentActor } from './decorators/current-actor.decorator';
 import { CurrentActorPayload } from './strategies/jwt.strategy';
 import { ActorType } from '../common/enums';
+import type { Request } from 'express';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -28,22 +29,55 @@ export class AuthController {
   @Post('admin/login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Admin login' })
+  @ApiBody({ schema: {
+    type: 'object',
+    properties: {
+      identifier: { type: 'string', example: 'admin@example.com or +919876543210', description: 'Email or mobile' },
+      password: { type: 'string', example: 'StrongP@ss123' },
+      device_id: { type: 'string', example: 'Chrome on Windows' },
+    },
+    required: ['identifier', 'password']
+  } })
   @ApiOkResponse({ description: 'Login successful', type: LoginResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
   @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
   @ApiForbiddenResponse({ description: 'Account not active / not verified' })
-  async adminLogin(@Body() dto: AdminLoginDto): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
-    const result = await this.authService.loginAdmin(dto);
+  async adminLogin(
+    @Body() dto: AdminLoginDto,
+    @Req() req: Request,
+  ): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
+    // IP is read from the request itself, never trusted from the request body.
+    const result = await this.authService.loginAdmin(dto, req.ip);
     return { success: true, message: 'Admin login successful', data: result };
   }
 
   @Post('user/login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'User login' })
+  @ApiBody({ schema: {
+    type: 'object',
+    properties: {
+      identifier: { type: 'string', example: 'john_doe or +919876543210', description: 'username or mobile' },
+      password: { type: 'string', example: 'StrongP@ss123' },
+    },
+    required: ['identifier', 'password']
+  } })
   @ApiOkResponse({ description: 'Login successful', type: LoginResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
   @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
-  @ApiForbiddenResponse({ description: 'Account blocked / deleted / mobile not verified / pending admin verification' })
+  @ApiForbiddenResponse({ description: 'Account blocked / deleted / mobile not verified / pending admin verification',
+    schema: {
+      example: {
+        success: false,
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Please verify your mobile number before logging in',
+        path: '/auth/user/login',
+        timestamp: new Date().toISOString(),
+        data: { mobile: '+919876543210' }
+      }
+    }
+  })
   async userLogin(@Body() dto: UserLoginDto): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
     const result = await this.authService.loginUser(dto);
     return { success: true, message: 'User login successful', data: result };

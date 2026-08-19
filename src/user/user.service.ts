@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { randomUUID } from 'crypto';
 import { plainToInstance } from 'class-transformer';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,135 +12,149 @@ import { ExistenceCheckResponseDto } from './dto/existence-check-response.dto';
 import { UpdateOwnProfileDto } from './dto/update-own-profile.dto';
 import { UpdateUserByAdminDto } from './dto/update-user-by-admin.dto';
 import { BlockUserByAdminDto } from './dto/block-user-by-admin.dto';
-import { generatePrefixCode, genderToPrefixLetter } from '../common/utils/id-prefix.util';
-import { ActorType } from '../common/enums';
+import { buildPrefixCode, genderToPrefixLetter } from '../common/utils/id-prefix.util';
+import { parseId } from '../common/utils/parse-id.util';
+import { ActorType, Gender, UserStatus } from '../common/enums';
 import { CurrentActorPayload } from '../auth/strategies/jwt.strategy';
 
 @Injectable()
 export class UserService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Registers a user + their login credentials + an initial activity row in one transaction.
+   *
+   * Per the spec's status column note ("Default: Male -> verified, Female -> pending_verification"):
+   * male registrations start VERIFIED (no admin approval needed once mobile is verified);
+   * female and other registrations start PENDING_VERIFICATION and need an admin to approve them
+   * via PATCH /users/:id/verify. This is unusual (most systems verify everyone the same way) but
+   * is exactly what the schema specifies, so it's implemented as written.
+   */
   async create(dto: CreateUserDto, profilePictureUrl?: string): Promise<UserResponseDto> {
-    // user_name uniqueness check (friendly message instead of raw DB constraint error)
-    const existingUserName = await this.prisma.user.findUnique({ where: { user_name: dto.user_name } });
-    if (existingUserName) {
-      throw new ConflictException('user_name already exists');
+    const existingUsername = await this.prisma.user.findUnique({ where: { username: dto.username } });
+    if (existingUsername) {
+      throw new ConflictException('username already exists');
     }
 
-    // mobile_number check:
-    // - if a user with this mobile_number exists and is_deleted = true -> explicit business rule error
-    // - if a user with this mobile_number exists and is not deleted -> standard uniqueness error
-    const existingMobile = await this.prisma.user.findUnique({ where: { mobile_number: dto.mobile_number } });
-    if (existingMobile) {
-      if (existingMobile.is_deleted) {
-        throw new ConflictException('mobile_number already exists and belongs to a deleted account');
+    const existingLogin = await this.prisma.userLogin.findUnique({
+      where: { mobile: dto.mobile },
+      include: { user: true },
+    });
+    if (existingLogin) {
+      if (existingLogin.user.status === UserStatus.DELETED) {
+        throw new ConflictException('mobile already exists and belongs to a deleted account');
       }
-      throw new ConflictException('mobile_number already exists');
+      throw new ConflictException('mobile already exists');
     }
 
+    const initialStatus = dto.gender === Gender.MALE ? UserStatus.VERIFIED : UserStatus.PENDING_VERIFICATION;
     const prefixLetter = genderToPrefixLetter(dto.gender as unknown as 'male' | 'female' | 'other');
-    const genderCount = await this.prisma.user.count({ where: { gender: dto.gender as any } });
-    const user_id_with_prefix = generatePrefixCode(prefixLetter, genderCount);
-
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
-    const user = await this.prisma.user.create({
-      data: {
-        user_id_with_prefix,
-        user_name: dto.user_name,
-        full_name: dto.full_name,
-        mobile_number: dto.mobile_number,
-        profile_picture: profilePictureUrl,
-        gender: dto.gender as any,
-        password: hashedPassword,
-        last_seen: new Date(),
-        // is_mobile_verified / is_verified / is_active all default to false (schema default);
-        // they progress through: verify-mobile -> admin verify -> can log in.
-      },
+    const { user, login } = await this.prisma.$transaction(async (tx) => {
+      // id_with_prefix depends on the DB-assigned id, which we don't have until after insert.
+      // A random placeholder (instead of a fixed string like 'TEMP') avoids serializing
+      // concurrent registrations against each other on the unique index.
+      const created = await tx.user.create({
+        data: {
+          // Use a short random fragment so the temporary placeholder fits the
+          // DB's VarChar(20) limit (e.g. 'PENDING-abcdef12'). This keeps the
+          // placeholder unique enough to avoid serialization on the unique
+          // index while staying within length constraints.
+          id_with_prefix: `PENDING-${randomUUID().split('-')[0]}`,
+          username: dto.username,
+          full_name: dto.full_name,
+          gender: dto.gender as any,
+          profile_picture: profilePictureUrl,
+          bio: dto.bio,
+          status: initialStatus as any,
+        },
+      });
+
+      const withPrefix = await tx.user.update({
+        where: { id: created.id },
+        data: { id_with_prefix: buildPrefixCode(prefixLetter, created.id) },
+      });
+
+      const login = await tx.userLogin.create({
+        data: { user_id: created.id, mobile: dto.mobile, password: hashedPassword },
+      });
+
+      await tx.userActivity.create({ data: { user_id: created.id } });
+
+      return { user: withPrefix, login };
     });
 
-    return plainToInstance(UserResponseDto, user, { excludeExtraneousValues: true });
+    return plainToInstance(UserResponseDto, this.flatten(user, login, undefined), { excludeExtraneousValues: true });
   }
 
   /** Used by the frontend for live "is this username taken?" validation before submit. */
-  async checkUsernameExists(userName: string): Promise<ExistenceCheckResponseDto> {
-    const existing = await this.prisma.user.findUnique({ where: { user_name: userName } });
+  async checkUsernameExists(username: string): Promise<ExistenceCheckResponseDto> {
+    const existing = await this.prisma.user.findUnique({ where: { username } });
     return { exists: !!existing };
   }
 
   /**
-   * Used by the frontend for live "is this mobile number taken?" validation before submit.
-   * Mirrors the same is_deleted-aware business rule used at registration time, so the
-   * message the user sees pre-submit matches what `POST /users` would actually do.
+   * Used by the frontend for live "is this mobile taken?" validation before submit. Mirrors
+   * the same deleted-account-aware business rule used at registration time.
    */
-  async checkMobileExists(mobileNumber: string): Promise<ExistenceCheckResponseDto> {
-    const existing = await this.prisma.user.findUnique({ where: { mobile_number: mobileNumber } });
+  async checkMobileExists(mobile: string): Promise<ExistenceCheckResponseDto> {
+    const existing = await this.prisma.userLogin.findUnique({ where: { mobile }, include: { user: true } });
     if (!existing) {
       return { exists: false };
     }
-    if (existing.is_deleted) {
-      return { exists: true, reason: 'mobile_number already exists and belongs to a deleted account' };
+    if (existing.user.status === UserStatus.DELETED) {
+      return { exists: true, reason: 'mobile already exists and belongs to a deleted account' };
     }
-    return { exists: true, reason: 'mobile_number already exists' };
+    return { exists: true, reason: 'mobile already exists' };
   }
 
   /**
    * Flips is_mobile_verified to true. The OTP itself is verified client-side (per product
-   * requirements); this endpoint just records the outcome. See README for the production
-   * hardening note on this.
+   * requirements); this endpoint just records the outcome.
    */
-  async verifyMobile(mobileNumber: string): Promise<UserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { mobile_number: mobileNumber } });
-    if (!user) {
-      throw new NotFoundException('No user found with this mobile_number');
-    }
-    if (user.is_mobile_verified) {
-      return plainToInstance(UserResponseDto, user, { excludeExtraneousValues: true });
+  async verifyMobile(mobile: string): Promise<UserResponseDto> {
+    const login = await this.prisma.userLogin.findUnique({ where: { mobile }, include: { user: true } });
+    if (!login) {
+      throw new NotFoundException('No user found with this mobile number');
     }
 
-    const updated = await this.prisma.user.update({
-      where: { mobile_number: mobileNumber },
-      data: { is_mobile_verified: true },
+    const updatedLogin = login.is_mobile_verified
+      ? login
+      : await this.prisma.userLogin.update({ where: { id: login.id }, data: { is_mobile_verified: true } });
+
+    return plainToInstance(UserResponseDto, this.flatten(login.user, updatedLogin, undefined), {
+      excludeExtraneousValues: true,
     });
-
-    return plainToInstance(UserResponseDto, updated, { excludeExtraneousValues: true });
   }
 
-  /**
-   * Admin-only action: approves a user so they can log in. Sets both is_verified and
-   * is_active, since a user that is "verified but inactive" (or vice versa) can't log in
-   * anyway under the current login rules — this endpoint is the single "approve" action.
-   */
+  /** Admin-only: approves a pending user so they can log in. */
   async verifyByAdmin(userId: string): Promise<UserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    if (user.status !== UserStatus.PENDING_VERIFICATION) {
+      throw new ConflictException(`User is not pending verification (current status: ${user.status})`);
+    }
 
-    const updated = await this.prisma.user.update({
-      where: { user_id: userId },
-      data: { is_verified: true, is_active: true },
+    const updated = await this.prisma.user.update({ where: { id }, data: { status: UserStatus.VERIFIED as any } });
+    return plainToInstance(UserResponseDto, this.flatten(updated, undefined, undefined), {
+      excludeExtraneousValues: true,
     });
-
-    return plainToInstance(UserResponseDto, updated, { excludeExtraneousValues: true });
   }
 
   /**
    * List users. Visibility and filtering depend on the requesting actor:
    *
-   * - admin: sees everyone (including self-excluded rules don't apply to admins).
-   *   is_verified / is_active / is_deleted / is_blocked are optional, admin-supplied
-   *   filters (moderation use case — e.g. list only blocked or only deleted).
+   * - admin: sees everyone, with an optional `status` filter (moderation use case).
    *
-   * - user: never sees their own gender bucket —
-   *     M- prefix (or gender=male)   -> sees female + other
-   *     F- prefix (or gender=female) -> sees male + other
-   *     O- prefix (or gender=other)  -> sees female + male
-   *   and ALWAYS only sees users that are is_verified=true, is_active=true, is_deleted=false,
-   *   is_blocked=false — this is enforced server-side and is not affected by any
-   *   is_verified/is_active/is_deleted/is_blocked query params the caller sends.
-   *   Also excludes the caller themselves, anyone the caller has blocked, and anyone
-   *   who has blocked the caller (both checked against active Block rows only).
+   * - user: never sees their own gender bucket (male sees female+other, etc.), and ALWAYS
+   *   only sees users with status=verified — enforced server-side regardless of any `status`
+   *   query param the caller sends. Also excludes the caller themselves, anyone the caller
+   *   has blocked, and anyone who has blocked the caller (checked against active Blacklist
+   *   rows only).
    */
   async findAll(actor: CurrentActorPayload, query: ListUsersQueryDto) {
     const page = query.page ?? 1;
@@ -149,39 +164,29 @@ export class UserService {
     const andConditions: Prisma.UserWhereInput[] = [];
 
     if (actor.role === ActorType.ADMIN) {
-      if (query.is_active !== undefined) andConditions.push({ is_active: query.is_active });
-      if (query.is_verified !== undefined) andConditions.push({ is_verified: query.is_verified });
-      if (query.is_blocked !== undefined) andConditions.push({ is_blocked: query.is_blocked });
-      if (query.is_deleted !== undefined) andConditions.push({ is_deleted: query.is_deleted });
+      if (query.status) andConditions.push({ status: query.status as any });
     } else if (actor.role === ActorType.USER) {
-      const prefix = actor.idWithPrefix?.toUpperCase();
-      const effectiveGender = prefix?.startsWith('M-')
-        ? 'male'
-        : prefix?.startsWith('F-')
-          ? 'female'
-          : prefix?.startsWith('O-')
-            ? 'other'
-            : actor.gender; // fallback if the prefix itself is ever missing/unrecognized
+      const actorId = parseId(actor.id);
 
-      if (effectiveGender === 'male') {
-        andConditions.push({ gender: { in: ['female', 'other'] } as any });
-      } else if (effectiveGender === 'female') {
-        andConditions.push({ gender: { in: ['male', 'other'] } as any });
-      } else if (effectiveGender === 'other') {
-        andConditions.push({ gender: { in: ['female', 'male'] } as any });
+      if (actor.gender === Gender.MALE) {
+        andConditions.push({ gender: { in: [Gender.FEMALE, Gender.OTHER] } as any });
+      } else if (actor.gender === Gender.FEMALE) {
+        andConditions.push({ gender: { in: [Gender.MALE, Gender.OTHER] } as any });
+      } else if (actor.gender === Gender.OTHER) {
+        andConditions.push({ gender: { in: [Gender.FEMALE, Gender.MALE] } as any });
       } else {
         throw new BadRequestException('Unable to determine visibility rules for this user');
       }
 
-      // Mandatory for regular users, regardless of any query params supplied:
-      andConditions.push({ is_verified: true, is_active: true, is_deleted: false, is_blocked: false });
+      // Mandatory for regular users, regardless of any status query param supplied:
+      andConditions.push({ status: UserStatus.VERIFIED as any });
 
       // Never show the caller themselves.
-      andConditions.push({ user_id: { not: actor.id } });
+      andConditions.push({ id: { not: actorId } });
 
       // Exclude anyone the caller has actively blocked, and anyone who has actively blocked the caller.
-      andConditions.push({ blocksReceived: { none: { blocked_by_user_id: actor.id, is_active: true } } });
-      andConditions.push({ blocksMade: { none: { blocked_user_id: actor.id, is_active: true } } });
+      andConditions.push({ blocksReceived: { none: { blocked_by_user_id: actorId, is_active: true } } });
+      andConditions.push({ blocksMade: { none: { blocked_user_id: actorId, is_active: true } } });
     } else {
       throw new BadRequestException('Invalid role: must be admin or user');
     }
@@ -189,20 +194,19 @@ export class UserService {
     if (query.search) {
       andConditions.push({
         OR: [
-          { user_name: { contains: query.search, mode: 'insensitive' } },
+          { username: { contains: query.search, mode: 'insensitive' } },
           { full_name: { contains: query.search, mode: 'insensitive' } },
-          { mobile_number: { contains: query.search, mode: 'insensitive' } },
-          { user_id_with_prefix: { contains: query.search, mode: 'insensitive' } },
+          { id_with_prefix: { contains: query.search, mode: 'insensitive' } },
+          { login: { mobile: { contains: query.search, mode: 'insensitive' } } },
         ],
       });
     }
 
-    // Optional gender query filter applies on top of the visibility rule above for both roles.
     if (query.gender) andConditions.push({ gender: query.gender as any });
 
     const where: Prisma.UserWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
 
-    const allowedSortFields = ['created_at', 'updated_at', 'full_name', 'user_name', 'last_seen', 'last_login'];
+    const allowedSortFields = ['created_at', 'updated_at', 'full_name', 'username'];
     const sortBy = allowedSortFields.includes(query.sortBy || '') ? query.sortBy! : 'created_at';
     const sortOrder = query.sortOrder === 'asc' ? 'asc' : 'desc';
 
@@ -211,140 +215,183 @@ export class UserService {
       this.prisma.user.findMany({
         where,
         orderBy: { [sortBy]: sortOrder },
+        include: { login: true, activity: true },
         skip,
         take: limit,
       }),
     ]);
 
     return {
-      data: users.map((u) => plainToInstance(UserResponseDto, u, { excludeExtraneousValues: true })),
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit) || 1,
-      },
+      data: users.map((u) =>
+        plainToInstance(UserResponseDto, this.flatten(u, u.login, u.activity), { excludeExtraneousValues: true }),
+      ),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 },
     };
   }
 
-  /** Admin: full details for any single user, including moderation fields (is_deleted, blocked_at, etc). */
+  /** Admin: full details for any single user, including moderation fields. */
   async findOneForAdmin(userId: string): Promise<AdminUserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id }, include: { login: true, activity: true } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    return plainToInstance(AdminUserResponseDto, user, { excludeExtraneousValues: true });
+    return plainToInstance(AdminUserResponseDto, this.flatten(user, user.login, user.activity), {
+      excludeExtraneousValues: true,
+    });
   }
 
-  /** Admin: edit another user's profile fields / approval flags. */
+  /** Admin: edit another user's profile fields (status transitions use their own dedicated endpoints). */
   async updateByAdmin(
     userId: string,
     dto: UpdateUserByAdminDto,
     profilePictureUrl?: string,
   ): Promise<AdminUserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
     const updated = await this.prisma.user.update({
-      where: { user_id: userId },
+      where: { id },
       data: {
         full_name: dto.full_name,
         bio: dto.bio,
         gender: dto.gender as any,
-        is_verified: dto.is_verified,
-        is_active: dto.is_active,
         profile_picture: profilePictureUrl ?? undefined,
       },
+      include: { login: true, activity: true },
     });
 
-    return plainToInstance(AdminUserResponseDto, updated, { excludeExtraneousValues: true });
+    return plainToInstance(AdminUserResponseDto, this.flatten(updated, updated.login, updated.activity), {
+      excludeExtraneousValues: true,
+    });
   }
 
   /** Admin: blocks a user platform-wide (distinct from one user blocking another via the Block module). */
   async blockByAdmin(userId: string, dto: BlockUserByAdminDto): Promise<AdminUserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    if (user.is_blocked) {
+    if (user.status === UserStatus.BLOCKED) {
       throw new ConflictException('User is already blocked');
+    }
+    if (user.status === UserStatus.DELETED) {
+      throw new ConflictException('Cannot block a deleted user');
     }
 
     const updated = await this.prisma.user.update({
-      where: { user_id: userId },
-      data: { is_blocked: true, block_reason: dto.reason, blocked_at: new Date() },
+      where: { id },
+      data: { status: UserStatus.BLOCKED as any, blocked_at: new Date() },
     });
 
-    return plainToInstance(AdminUserResponseDto, updated, { excludeExtraneousValues: true });
+    return plainToInstance(AdminUserResponseDto, this.flatten(updated, undefined, undefined), {
+      excludeExtraneousValues: true,
+    });
   }
 
+  /** Admin: unblocks a user, returning them to verified. */
   async unblockByAdmin(userId: string): Promise<AdminUserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    if (!user.is_blocked) {
+    if (user.status !== UserStatus.BLOCKED) {
       throw new ConflictException('User is not blocked');
     }
 
     const updated = await this.prisma.user.update({
-      where: { user_id: userId },
-      data: { is_blocked: false, block_reason: null },
+      where: { id },
+      data: { status: UserStatus.VERIFIED as any, blocked_at: null },
     });
 
-    return plainToInstance(AdminUserResponseDto, updated, { excludeExtraneousValues: true });
+    return plainToInstance(AdminUserResponseDto, this.flatten(updated, undefined, undefined), {
+      excludeExtraneousValues: true,
+    });
   }
 
   /** Admin: soft-delete. Also revokes the refresh token so any existing session is invalidated. */
   async deleteByAdmin(userId: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    if (user.is_deleted) {
+    if (user.status === UserStatus.DELETED) {
       throw new ConflictException('User is already deleted');
     }
 
-    await this.prisma.user.update({
-      where: { user_id: userId },
-      data: { is_deleted: true, deleted_at: new Date(), refresh_token: null },
-    });
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id },
+        data: { status: UserStatus.DELETED as any, deleted_at: new Date() },
+      }),
+      this.prisma.userLogin.updateMany({ where: { user_id: id }, data: { refresh_token: null } }),
+    ]);
   }
 
+  /**
+   * Admin: restores a soft-deleted user. Returns them to PENDING_VERIFICATION rather than
+   * their prior status, since the schema doesn't track what that prior status was — this
+   * requires a fresh admin approval before the account is usable again.
+   */
   async restoreByAdmin(userId: string): Promise<AdminUserResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: userId } });
+    const id = parseId(userId);
+    const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    if (!user.is_deleted) {
+    if (user.status !== UserStatus.DELETED) {
       throw new ConflictException('User is not deleted');
     }
 
     const updated = await this.prisma.user.update({
-      where: { user_id: userId },
-      data: { is_deleted: false, deleted_at: null, restored_at: new Date() },
+      where: { id },
+      data: { status: UserStatus.PENDING_VERIFICATION as any, deleted_at: null },
     });
 
-    return plainToInstance(AdminUserResponseDto, updated, { excludeExtraneousValues: true });
+    return plainToInstance(AdminUserResponseDto, this.flatten(updated, undefined, undefined), {
+      excludeExtraneousValues: true,
+    });
   }
 
-  /** User: update their own profile. Identity fields (user_name, mobile_number) are not editable here. */
+  /** User: update their own profile. Identity fields (username, mobile) are not editable here. */
   async updateOwnProfile(
     actor: CurrentActorPayload,
     dto: UpdateOwnProfileDto,
     profilePictureUrl?: string,
   ): Promise<UserResponseDto> {
+    const id = parseId(actor.id);
     const updated = await this.prisma.user.update({
-      where: { user_id: actor.id },
+      where: { id },
       data: {
         full_name: dto.full_name,
         bio: dto.bio,
         profile_picture: profilePictureUrl ?? undefined,
       },
+      include: { login: true, activity: true },
     });
 
-    return plainToInstance(UserResponseDto, updated, { excludeExtraneousValues: true });
+    return plainToInstance(UserResponseDto, this.flatten(updated, updated.login, updated.activity), {
+      excludeExtraneousValues: true,
+    });
+  }
+
+  /** Merges the User row with its (optional) UserLogin/UserActivity rows into one plain response shape. */
+  private flatten(user: any, login: any, activity: any) {
+    return {
+      ...user,
+      mobile: login?.mobile,
+      is_mobile_verified: login?.is_mobile_verified,
+      failed_login_attempts: login?.failed_login_attempts,
+      login_status: login?.status,
+      is_online: activity?.is_online,
+      last_seen_at: activity?.last_seen_at,
+      last_login_at: activity?.last_login_at,
+    };
   }
 }

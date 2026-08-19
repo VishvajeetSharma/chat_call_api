@@ -16,22 +16,22 @@ export class CreateMasterPlanDto {
   @IsString()
   @IsNotEmpty({ message: 'plan_name is required' })
   @MaxLength(100)
-  plan_name: string;
+  plan_name!: string;
 
   @ApiProperty({ example: 499.0 })
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'price must be a number with up to 2 decimal places' })
   @Min(0, { message: 'price must be >= 0' })
-  price: number;
+  price!: number;
 
   @ApiProperty({ example: 1000, description: 'Tokens included with this plan' })
   @IsInt()
   @Min(1, { message: 'tokens must be >= 1' })
-  tokens: number;
+  tokens!: number;
 
   @ApiProperty({ example: 30, description: 'Plan validity in days' })
   @IsInt()
   @Min(1, { message: 'validity_days must be >= 1' })
-  validity_days: number;
+  validity_days!: number;
 
   @ApiPropertyOptional({ example: 'Best for casual users' })
   @IsOptional()

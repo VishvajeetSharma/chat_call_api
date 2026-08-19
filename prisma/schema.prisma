@@ -13,9 +13,22 @@ enum Gender {
   other
 }
 
-enum AdminRole {
-  super_admin
-  admin
+/// Overall profile/moderation state of a user. Mutually exclusive by design (matches the
+/// spec exactly) — see README for the state-transition rules each endpoint enforces.
+enum UserStatus {
+  pending_verification
+  verified
+  blocked
+  deleted
+}
+
+/// Shared by Admin.status and UserLogin.status — account-level login gate, distinct from
+/// UserStatus (profile/moderation state) and from Admin's separate locked_until (temporary
+/// failed-login lockout, which is orthogonal to this).
+enum AccountStatus {
+  active
+  inactive
+  locked
 }
 
 enum FeatureName {
@@ -61,103 +74,126 @@ enum SubscriptionStatus {
   suspended
 }
 
+/// Stores only user profile information (table 4 of the spec).
 model User {
-  user_id            String    @id @default(uuid()) @db.Uuid
-  user_id_with_prefix String   @unique
-  user_name           String   @unique
-  full_name           String
-  mobile_number       String   @unique
-  profile_picture     String?
-  bio                 String?  @db.VarChar(255)
-  gender              Gender
-  password            String
-  is_mobile_verified  Boolean  @default(false)
-  is_verified         Boolean  @default(false)
-  is_active           Boolean  @default(false)
-  last_login          DateTime?
-  last_seen           DateTime @default(now())
-  is_deleted          Boolean  @default(false)
-  is_blocked          Boolean  @default(false)
-  block_reason        String?
-  refresh_token          String?
-  failed_login_attempts  Int      @default(0)
-  locked_until           DateTime?
-  created_at          DateTime @default(now())
-  updated_at          DateTime? @updatedAt
-  deleted_at          DateTime?
-  blocked_at          DateTime?
-  restored_at         DateTime?
+  id              BigInt     @id @default(autoincrement())
+  id_with_prefix  String     @unique @db.VarChar(20)
+  username        String     @unique @db.VarChar(50)
+  full_name       String     @db.VarChar(100)
+  gender          Gender
+  profile_picture String?
+  bio             String?    @db.VarChar(255)
+  status          UserStatus @default(pending_verification)
+  created_at      DateTime   @default(now())
+  updated_at      DateTime?  @updatedAt
+  deleted_at      DateTime?
+  blocked_at      DateTime?
 
-  loggedInSessions    LoggedInUser[]
-  subscriptions       Subscription[]
-  blocksMade          Block[]        @relation("BlockedByUser")
-  blocksReceived      Block[]        @relation("BlockedUser")
+  login    UserLogin?
+  activity UserActivity?
+
+  subscriptions  Subscription[]
+  blocksMade     Blacklist[]    @relation("BlockedByUser")
+  blocksReceived Blacklist[]    @relation("BlockedUser")
 
   @@map("users")
 }
 
-model LoggedInUser {
-  logged_in_user_id String   @id @default(uuid()) @db.Uuid
-  user_id           String   @db.Uuid
-  created_at        DateTime @default(now())
-  device_id         String?
-
-  user User @relation(fields: [user_id], references: [user_id])
-
-  @@map("logged_in_users")
-}
-
-model Admin {
-  admin_id             String    @id @default(uuid()) @db.Uuid
-  admin_id_with_prefix String    @unique
-  full_name            String
-  mobile_number        String    @unique
-  email                String    @unique
-  password             String
-  profile_picture      String?
-  role                 AdminRole
-  is_mobile_verified   Boolean   @default(false)
-  is_verified          Boolean   @default(false)
-  is_active            Boolean   @default(false)
+/// Stores authentication and login credentials (table 5 of the spec) — deliberately split
+/// from User so profile data and auth/security data can evolve independently.
+model UserLogin {
+  id                     BigInt        @id @default(autoincrement())
+  user_id                BigInt        @unique
+  mobile                 String        @unique @db.VarChar(20)
+  password               String        @db.VarChar(255)
+  is_mobile_verified     Boolean       @default(false)
+  failed_login_attempts  Int           @default(0)
   refresh_token          String?
-  failed_login_attempts  Int      @default(0)
+  status                 AccountStatus @default(active)
+  created_at             DateTime      @default(now())
+  updated_at             DateTime?     @updatedAt
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@map("user_login")
+}
+
+/// Stores the user's latest activity and online status (table 6 of the spec).
+model UserActivity {
+  id              BigInt    @id @default(autoincrement())
+  user_id         BigInt    @unique
+  is_online       Boolean   @default(false)
+  last_seen_at    DateTime  @default(now())
+  last_login_at   DateTime?
+  last_logout_at  DateTime?
+  last_active_at  DateTime  @default(now())
+  created_at      DateTime  @default(now())
+  updated_at      DateTime? @updatedAt
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@map("user_activity")
+}
+
+/// One user blocking another (table 7 of the spec — "blacklist").
+model Blacklist {
+  id                  BigInt    @id @default(autoincrement())
+  blocked_by_user_id  BigInt
+  blocked_user_id     BigInt
+  reason              String?   @db.VarChar(255)
+  is_active           Boolean   @default(true)
+  blocked_at          DateTime  @default(now())
+  unblocked_at        DateTime?
+  unblocked_by_admin  Boolean   @default(false)
+  created_at          DateTime  @default(now())
+  updated_at          DateTime? @updatedAt
+
+  blockedBy   User @relation("BlockedByUser", fields: [blocked_by_user_id], references: [id])
+  blockedUser User @relation("BlockedUser", fields: [blocked_user_id], references: [id])
+
+  @@unique([blocked_by_user_id, blocked_user_id])
+  @@map("blacklist")
+}
+
+/// Admin table (table 8 of the spec).
+model Admin {
+  id                     BigInt        @id @default(autoincrement())
+  full_name              String        @db.VarChar(100)
+  email                  String        @unique @db.VarChar(255)
+  mobile                 String?       @unique @db.VarChar(20)
+  password               String        @db.VarChar(255)
+  profile_picture        String?
+  is_email_verified      Boolean       @default(false)
+  is_mobile_verified     Boolean       @default(false)
+  failed_login_attempts  Int           @default(0)
   locked_until           DateTime?
-  last_login           DateTime?
-  created_at           DateTime  @default(now())
-  updated_at           DateTime? @updatedAt
+  last_login_at          DateTime?
+  last_login_ip          String?       @db.VarChar(45)
+  last_login_device      String?
+  refresh_token          String?
+  status                 AccountStatus @default(active)
+  created_at             DateTime      @default(now())
+  updated_at             DateTime?     @updatedAt
 
-  loggedInSessions LoggedInAdmin[]
-
-  @@map("admins")
+  @@map("admin")
 }
 
-model LoggedInAdmin {
-  admin_logged_in_user_id String   @id @default(uuid()) @db.Uuid
-  admin_id                String   @db.Uuid
-  created_at              DateTime @default(now())
-  device_id                String?
+/// Controls how many tokens are consumed per unit of usage for a given feature (table 1).
+model MasterTokenConfig {
+  id             BigInt       @id @default(autoincrement())
+  feature_name   FeatureName
+  usage_unit     UsageUnit
+  token_per_unit Decimal      @db.Decimal(10, 2)
+  status         ConfigStatus @default(active)
+  created_at     DateTime     @default(now())
+  updated_at     DateTime?    @updatedAt
 
-  admin Admin @relation(fields: [admin_id], references: [admin_id])
-
-  @@map("logged_in_admins")
+  @@map("master_token_config")
 }
 
-/// Controls how many tokens are consumed per unit of usage for a given feature.
-model MasterUsageConfig {
-  usage_config_id String       @id @default(uuid()) @db.Uuid
-  feature_name    FeatureName
-  usage_unit      UsageUnit
-  token_per_unit  Decimal      @db.Decimal(10, 2)
-  status          ConfigStatus @default(active)
-  created_at      DateTime     @default(now())
-  updated_at      DateTime?    @updatedAt
-
-  @@map("master_usage_config")
-}
-
-/// Purchasable subscription plan definitions.
+/// Defines what the user purchases (table 2).
 model MasterPlan {
-  master_plan_id      String     @id @default(uuid()) @db.Uuid
+  id                  BigInt     @id @default(autoincrement())
   plan_name           String     @unique @db.VarChar(100)
   price               Decimal    @db.Decimal(10, 2)
   tokens              Int
@@ -177,51 +213,28 @@ model MasterPlan {
   @@map("master_plans")
 }
 
-/// A user's purchased subscription (one row per purchase).
+/// Stores every purchased subscription (table 3).
 model Subscription {
-  subscription_id   String              @id @default(uuid()) @db.Uuid
-  user_id           String              @db.Uuid
-  plan_id           String              @db.Uuid
-  plan_name         String              @db.VarChar(100)
-  amount_paid       Decimal             @db.Decimal(10, 2)
-  payment_id        String?             @db.VarChar(100)
+  id                BigInt             @id @default(autoincrement())
+  user_id           BigInt
+  plan_id           BigInt
+  plan_name         String             @db.VarChar(100)
+  amount_paid       Decimal            @db.Decimal(10, 2)
+  payment_id        String?            @db.VarChar(100)
   payment_method    PaymentMethod
-  payment_status    PaymentStatus       @default(pending)
+  payment_status    PaymentStatus      @default(pending)
   total_tokens      Int
   remaining_tokens  Int
   start_date        DateTime
   expiry_date       DateTime
-  auto_renew        Boolean             @default(false)
-  status            SubscriptionStatus  @default(active)
+  auto_renew        Boolean            @default(false)
+  status            SubscriptionStatus @default(active)
   cancelled_at      DateTime?
-  is_deleted        Boolean             @default(false)
-  deleted_at        DateTime?
-  created_at        DateTime            @default(now())
-  updated_at        DateTime?           @updatedAt
+  created_at        DateTime           @default(now())
+  updated_at        DateTime?          @updatedAt
 
-  user User       @relation(fields: [user_id], references: [user_id])
-  plan MasterPlan @relation(fields: [plan_id], references: [master_plan_id])
+  user User       @relation(fields: [user_id], references: [id])
+  plan MasterPlan @relation(fields: [plan_id], references: [id])
 
   @@map("subscriptions")
-}
-
-/// One user blocking another. Unique pair prevents duplicate block rows;
-/// re-blocking after an unblock flips `is_active` back to true on the same row.
-model Block {
-  block_id            String    @id @default(uuid()) @db.Uuid
-  blocked_by_user_id  String    @db.Uuid
-  blocked_user_id     String    @db.Uuid
-  reason              String?   @db.VarChar(255)
-  is_active           Boolean   @default(true)
-  blocked_at          DateTime  @default(now())
-  unblocked_at        DateTime?
-  unblocked_by_admin  Boolean   @default(false)
-  created_at          DateTime  @default(now())
-  updated_at          DateTime? @updatedAt
-
-  blockedBy   User @relation("BlockedByUser", fields: [blocked_by_user_id], references: [user_id])
-  blockedUser User @relation("BlockedUser", fields: [blocked_user_id], references: [user_id])
-
-  @@unique([blocked_by_user_id, blocked_user_id])
-  @@map("user_blocks")
 }

@@ -3,15 +3,23 @@ export enum ActorType {
   USER = 'user',
 }
 
-export enum AdminRole {
-  SUPER_ADMIN = 'super_admin',
-  ADMIN = 'admin',
-}
-
 export enum Gender {
   MALE = 'male',
   FEMALE = 'female',
   OTHER = 'other',
+}
+
+export enum UserStatus {
+  PENDING_VERIFICATION = 'pending_verification',
+  VERIFIED = 'verified',
+  BLOCKED = 'blocked',
+  DELETED = 'deleted',
+}
+
+export enum AccountStatus {
+  ACTIVE = 'active',
+  INACTIVE = 'inactive',
+  LOCKED = 'locked',
 }
 
 export enum FeatureName {

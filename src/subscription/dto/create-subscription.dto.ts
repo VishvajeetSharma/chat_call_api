@@ -1,17 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsNumberString, IsOptional, IsString, Min } from 'class-validator';
 import { PaymentMethod, PaymentStatus } from '../../common/enums';
 
 export class CreateSubscriptionDto {
-  @ApiProperty({ description: 'user_id of the subscriber' })
-  @IsUUID(undefined, { message: 'user_id must be a valid UUID' })
+  @ApiProperty({ description: 'id of the subscriber (users.id)', example: '12' })
+  @IsNumberString({}, { message: 'user_id must be a valid numeric id' })
   @IsNotEmpty({ message: 'user_id is required' })
-  user_id: string;
+  user_id!: string;
 
-  @ApiProperty({ description: 'master_plan_id of the purchased plan' })
-  @IsUUID(undefined, { message: 'plan_id must be a valid UUID' })
+  @ApiProperty({ description: 'id of the purchased plan (master_plans.id)', example: '3' })
+  @IsNumberString({}, { message: 'plan_id must be a valid numeric id' })
   @IsNotEmpty({ message: 'plan_id is required' })
-  plan_id: string;
+  plan_id!: string;
 
   @ApiPropertyOptional({ description: 'Amount actually paid; defaults to the plan price if omitted' })
   @IsOptional()
@@ -29,7 +29,11 @@ export class CreateSubscriptionDto {
   @IsEnum(PaymentMethod)
   payment_method?: PaymentMethod;
 
-  @ApiPropertyOptional({ enum: PaymentStatus, default: PaymentStatus.PAID, description: 'Defaults to paid for admin-granted subscriptions' })
+  @ApiPropertyOptional({
+    enum: PaymentStatus,
+    default: PaymentStatus.PAID,
+    description: 'Defaults to paid for admin-granted subscriptions',
+  })
   @IsOptional()
   @IsEnum(PaymentStatus)
   payment_status?: PaymentStatus;

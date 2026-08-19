@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { plainToInstance } from 'class-transformer';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseId } from '../common/utils/parse-id.util';
 import { CreateMasterPlanDto } from './dto/create-master-plan.dto';
 import { UpdateMasterPlanDto } from './dto/update-master-plan.dto';
 import { ChangePlanStatusDto } from './dto/change-plan-status.dto';
@@ -87,7 +88,7 @@ export class MasterPlanService {
 
   /** Admin details view — any status. */
   async findOneForAdmin(id: string): Promise<MasterPlanResponseDto> {
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: parseId(id) } });
     if (!plan) {
       throw new NotFoundException('Plan not found');
     }
@@ -96,7 +97,7 @@ export class MasterPlanService {
 
   /** Public details view — only ever resolves an active plan. */
   async findOneActive(id: string): Promise<MasterPlanResponseDto> {
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: parseId(id) } });
     if (!plan || plan.status !== PlanStatus.ACTIVE) {
       throw new NotFoundException('Plan not found');
     }
@@ -104,7 +105,7 @@ export class MasterPlanService {
   }
 
   async update(id: string, dto: UpdateMasterPlanDto): Promise<MasterPlanResponseDto> {
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: parseId(id) } });
     if (!plan) {
       throw new NotFoundException('Plan not found');
     }
@@ -117,7 +118,7 @@ export class MasterPlanService {
     }
 
     const updated = await this.prisma.masterPlan.update({
-      where: { master_plan_id: id },
+      where: { id: parseId(id) },
       data: {
         plan_name: dto.plan_name,
         price: dto.price,
@@ -135,13 +136,13 @@ export class MasterPlanService {
   }
 
   async changeStatus(id: string, dto: ChangePlanStatusDto): Promise<MasterPlanResponseDto> {
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: parseId(id) } });
     if (!plan) {
       throw new NotFoundException('Plan not found');
     }
 
     const updated = await this.prisma.masterPlan.update({
-      where: { master_plan_id: id },
+      where: { id: parseId(id) },
       data: {
         status: dto.status as any,
         deleted_at: dto.status === PlanStatus.DELETED ? new Date() : null,
@@ -153,12 +154,12 @@ export class MasterPlanService {
 
   /** Soft delete: status -> deleted, deleted_at stamped. Never a hard delete (subscriptions reference plan_id). */
   async remove(id: string): Promise<void> {
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: parseId(id) } });
     if (!plan) {
       throw new NotFoundException('Plan not found');
     }
     await this.prisma.masterPlan.update({
-      where: { master_plan_id: id },
+      where: { id: parseId(id) },
       data: { status: PlanStatus.DELETED as any, deleted_at: new Date() },
     });
   }

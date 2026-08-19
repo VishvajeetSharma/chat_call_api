@@ -8,15 +8,20 @@ import { AdminLoginDto } from './dto/admin-login.dto';
 import { UserLoginDto } from './dto/user-login.dto';
 import { LoginResponseDto } from './dto/login-response.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { ActorType } from '../common/enums';
+import { ActorType, AccountStatus, UserStatus } from '../common/enums';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
 import { CurrentActorPayload } from './strategies/jwt.strategy';
 import { AdminResponseDto } from '../admin/dto/admin-response.dto';
 import { UserResponseDto } from '../user/dto/user-response.dto';
+import { parseId } from '../common/utils/parse-id.util';
 
-// Account-lockout policy for failed login attempts (admin + user).
-const MAX_FAILED_LOGIN_ATTEMPTS = 5;
-const LOCK_DURATION_MINUTES = 15;
+// Failed-login policy for admins: temporary, auto-expiring lock via locked_until.
+const ADMIN_MAX_FAILED_ATTEMPTS = 5;
+const ADMIN_LOCK_DURATION_MINUTES = 15;
+
+// Failed-login policy for users: user_login has no locked_until column in the schema, so
+// this is a hard lock (status -> 'locked') that requires an admin to reset it.
+const USER_MAX_FAILED_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
@@ -26,123 +31,115 @@ export class AuthService {
     private readonly config: ConfigService,
   ) {}
 
-  async loginAdmin(dto: AdminLoginDto): Promise<LoginResponseDto> {
+  async loginAdmin(dto: AdminLoginDto, loginIp?: string): Promise<LoginResponseDto> {
     const admin = await this.prisma.admin.findUnique({ where: { email: dto.email } });
-
     if (!admin) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    this.assertNotLocked(admin.locked_until);
+    if (admin.locked_until && admin.locked_until.getTime() > Date.now()) {
+      const minutesLeft = Math.ceil((admin.locked_until.getTime() - Date.now()) / 60000);
+      throw new ForbiddenException(
+        `Account temporarily locked due to too many failed login attempts. Try again in ${minutesLeft} minute(s).`,
+      );
+    }
 
     const passwordMatches = await bcrypt.compare(dto.password, admin.password);
     if (!passwordMatches) {
-      await this.registerFailedAttempt('admin', admin.admin_id, admin.failed_login_attempts);
+      const attempts = admin.failed_login_attempts + 1;
+      const locked = attempts >= ADMIN_MAX_FAILED_ATTEMPTS;
+      await this.prisma.admin.update({
+        where: { id: admin.id },
+        data: {
+          failed_login_attempts: locked ? 0 : attempts,
+          locked_until: locked ? new Date(Date.now() + ADMIN_LOCK_DURATION_MINUTES * 60 * 1000) : undefined,
+        },
+      });
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (!admin.is_active) {
-      throw new ForbiddenException('Admin account is not active');
-    }
-    if (!admin.is_verified) {
-      throw new ForbiddenException('Admin account is not verified');
+    if (admin.status !== AccountStatus.ACTIVE) {
+      throw new ForbiddenException(`Admin account is ${admin.status}`);
     }
 
-    const payload: JwtPayload = {
-      sub: admin.admin_id,
-      role: ActorType.ADMIN,
-      email: admin.email,
-      admin_id: admin.admin_id,
-      admin_id_with_prefix: admin.admin_id_with_prefix,
-      adminRole: admin.role,
-    };
-
-    const response = this.buildLoginResponse(payload);
+    const payload: JwtPayload = { sub: admin.id.toString(), role: ActorType.ADMIN };
+    const response = this.buildLoginResponse(payload, undefined);
     const hashedRefreshToken = await bcrypt.hash(response.refresh_token, 10);
 
-    await this.prisma.$transaction([
-      this.prisma.admin.update({
-        where: { admin_id: admin.admin_id },
-        data: {
-          last_login: new Date(),
-          failed_login_attempts: 0,
-          locked_until: null,
-          refresh_token: hashedRefreshToken,
-        },
-      }),
-      this.prisma.loggedInAdmin.create({
-        data: {
-          admin_id: admin.admin_id,
-          device_id: dto.device_id,
-        },
-      }),
-    ]);
+    await this.prisma.admin.update({
+      where: { id: admin.id },
+      data: {
+        last_login_at: new Date(),
+        last_login_ip: loginIp,
+        last_login_device: dto.device_id,
+        failed_login_attempts: 0,
+        locked_until: null,
+        refresh_token: hashedRefreshToken,
+      },
+    });
 
     return response;
   }
 
   async loginUser(dto: UserLoginDto): Promise<LoginResponseDto> {
-    const user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ user_name: dto.identifier }, { mobile_number: dto.identifier }],
-      },
+    const login = await this.prisma.userLogin.findFirst({
+      where: { OR: [{ mobile: dto.identifier }, { user: { username: dto.identifier } }] },
+      include: { user: true },
     });
 
-    if (!user) {
+    if (!login) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    this.assertNotLocked(user.locked_until);
-
-    const passwordMatches = await bcrypt.compare(dto.password, user.password);
-    if (!passwordMatches) {
-      await this.registerFailedAttempt('user', user.user_id, user.failed_login_attempts);
-      throw new UnauthorizedException('Invalid credentials');
-    }
-
-    if (user.is_deleted) {
-      throw new ForbiddenException('This account has been deleted');
-    }
-    if (user.is_blocked) {
+    if (login.status === AccountStatus.LOCKED) {
       throw new ForbiddenException(
-        user.block_reason ? `Account blocked: ${user.block_reason}` : 'Account is blocked',
+        'Account locked due to too many failed login attempts. Contact support to unlock it.',
       );
     }
-    if (!user.is_mobile_verified) {
+
+    const passwordMatches = await bcrypt.compare(dto.password, login.password);
+    if (!passwordMatches) {
+      const attempts = login.failed_login_attempts + 1;
+      const locked = attempts >= USER_MAX_FAILED_ATTEMPTS;
+      await this.prisma.userLogin.update({
+        where: { id: login.id },
+        data: {
+          failed_login_attempts: attempts,
+          status: locked ? AccountStatus.LOCKED : undefined,
+        },
+      });
+      throw new UnauthorizedException('Invalid credentials');
+    }
+
+    if (login.status !== AccountStatus.ACTIVE) {
+      throw new ForbiddenException(`Account is ${login.status}`);
+    }
+    if (!login.is_mobile_verified) {
       throw new ForbiddenException('Please verify your mobile number before logging in');
     }
-    if (!user.is_verified || !user.is_active) {
+    if (login.user.status === UserStatus.DELETED) {
+      throw new ForbiddenException('This account has been deleted');
+    }
+    if (login.user.status === UserStatus.BLOCKED) {
+      throw new ForbiddenException('This account has been blocked');
+    }
+    if (login.user.status !== UserStatus.VERIFIED) {
       throw new ForbiddenException('Your account is pending admin verification');
     }
 
-    const payload: JwtPayload = {
-      sub: user.user_id,
-      role: ActorType.USER,
-      user_id: user.user_id,
-      user_id_with_prefix: user.user_id_with_prefix,
-      gender: user.gender,
-      mobile_number: user.mobile_number,
-    };
-
-    const response = this.buildLoginResponse(payload);
+    const payload: JwtPayload = { sub: login.user.id.toString(), role: ActorType.USER };
+    const response = this.buildLoginResponse(payload, login.user.id_with_prefix);
     const hashedRefreshToken = await bcrypt.hash(response.refresh_token, 10);
 
     await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { user_id: user.user_id },
-        data: {
-          last_login: new Date(),
-          last_seen: new Date(),
-          failed_login_attempts: 0,
-          locked_until: null,
-          refresh_token: hashedRefreshToken,
-        },
+      this.prisma.userLogin.update({
+        where: { id: login.id },
+        data: { failed_login_attempts: 0, refresh_token: hashedRefreshToken },
       }),
-      this.prisma.loggedInUser.create({
-        data: {
-          user_id: user.user_id,
-          device_id: dto.device_id,
-        },
+      this.prisma.userActivity.upsert({
+        where: { user_id: login.user.id },
+        create: { user_id: login.user.id, is_online: true, last_login_at: new Date(), last_active_at: new Date() },
+        update: { is_online: true, last_login_at: new Date(), last_seen_at: new Date(), last_active_at: new Date() },
       }),
     ]);
 
@@ -159,7 +156,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const admin = await this.prisma.admin.findUnique({ where: { admin_id: decoded.sub } });
+    const admin = await this.prisma.admin.findUnique({ where: { id: parseId(decoded.sub) } });
     if (!admin || !admin.refresh_token) {
       throw new UnauthorizedException('Invalid refresh token');
     }
@@ -168,24 +165,16 @@ export class AuthService {
     if (!matches) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
-    if (!admin.is_active || !admin.is_verified) {
-      throw new ForbiddenException('Admin account is inactive or not verified');
+    if (admin.status !== AccountStatus.ACTIVE) {
+      throw new ForbiddenException(`Admin account is ${admin.status}`);
     }
 
-    const payload: JwtPayload = {
-      sub: admin.admin_id,
-      role: ActorType.ADMIN,
-      email: admin.email,
-      admin_id: admin.admin_id,
-      admin_id_with_prefix: admin.admin_id_with_prefix,
-      adminRole: admin.role,
-    };
-
-    const response = this.buildLoginResponse(payload);
+    const payload: JwtPayload = { sub: admin.id.toString(), role: ActorType.ADMIN };
+    const response = this.buildLoginResponse(payload, undefined);
     const hashedRefreshToken = await bcrypt.hash(response.refresh_token, 10);
 
     await this.prisma.admin.update({
-      where: { admin_id: admin.admin_id },
+      where: { id: admin.id },
       data: { refresh_token: hashedRefreshToken },
     });
 
@@ -195,7 +184,7 @@ export class AuthService {
   /** Revokes the admin's stored refresh token so it can no longer be used to mint new access tokens. */
   async logoutAdmin(adminId: string): Promise<void> {
     await this.prisma.admin.update({
-      where: { admin_id: adminId },
+      where: { id: parseId(adminId) },
       data: { refresh_token: null },
     });
   }
@@ -207,44 +196,14 @@ export class AuthService {
    */
   async getProfile(actor: CurrentActorPayload): Promise<AdminResponseDto | UserResponseDto> {
     if (actor.role === ActorType.ADMIN) {
-      const admin = await this.prisma.admin.findUnique({ where: { admin_id: actor.id } });
+      const admin = await this.prisma.admin.findUnique({ where: { id: parseId(actor.id) } });
       if (!admin) throw new NotFoundException('Admin not found');
       return plainToInstance(AdminResponseDto, admin, { excludeExtraneousValues: true });
     }
 
-    const user = await this.prisma.user.findUnique({ where: { user_id: actor.id } });
+    const user = await this.prisma.user.findUnique({ where: { id: parseId(actor.id) } });
     if (!user) throw new NotFoundException('User not found');
     return plainToInstance(UserResponseDto, user, { excludeExtraneousValues: true });
-  }
-
-  private assertNotLocked(lockedUntil: Date | null): void {
-    if (lockedUntil && lockedUntil.getTime() > Date.now()) {
-      const minutesLeft = Math.ceil((lockedUntil.getTime() - Date.now()) / 60000);
-      throw new ForbiddenException(
-        `Account temporarily locked due to too many failed login attempts. Try again in ${minutesLeft} minute(s).`,
-      );
-    }
-  }
-
-  private async registerFailedAttempt(
-    actor: 'admin' | 'user',
-    id: string,
-    currentAttempts: number,
-  ): Promise<void> {
-    const attempts = currentAttempts + 1;
-    const data: { failed_login_attempts: number; locked_until?: Date } = {
-      failed_login_attempts: attempts,
-    };
-    if (attempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
-      data.locked_until = new Date(Date.now() + LOCK_DURATION_MINUTES * 60 * 1000);
-      data.failed_login_attempts = 0;
-    }
-
-    if (actor === 'admin') {
-      await this.prisma.admin.update({ where: { admin_id: id }, data });
-    } else {
-      await this.prisma.user.update({ where: { user_id: id }, data });
-    }
   }
 
   private async verifyRefreshToken(token: string): Promise<JwtPayload> {
@@ -257,7 +216,7 @@ export class AuthService {
     }
   }
 
-  private buildLoginResponse(payload: JwtPayload): LoginResponseDto {
+  private buildLoginResponse(payload: JwtPayload, idWithPrefix: string | undefined): LoginResponseDto {
     const expiresIn = this.config.get<string>('JWT_EXPIRES_IN') || '1d';
     const refreshExpiresIn = this.config.get<string>('REFRESH_TOKEN_EXPIRES_IN') || '30d';
 
@@ -274,8 +233,7 @@ export class AuthService {
       expires_in: expiresIn,
       role: payload.role,
       id: payload.sub,
-      idWithPrefix:
-        payload.role === ActorType.ADMIN ? payload.admin_id_with_prefix! : payload.user_id_with_prefix!,
+      idWithPrefix,
     };
   }
 

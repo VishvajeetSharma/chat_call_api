@@ -9,6 +9,7 @@ import { TokenBalanceResponseDto } from './dto/token-balance-response.dto';
 import { ListSubscriptionsQueryDto } from './dto/list-subscriptions-query.dto';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import { PaymentMethod, PaymentStatus, PlanStatus, SubscriptionStatus } from '../common/enums';
+import { parseId } from '../common/utils/parse-id.util';
 
 @Injectable()
 export class SubscriptionService {
@@ -16,15 +17,18 @@ export class SubscriptionService {
 
   /**
    * Admin grants/creates a subscription for a user directly against a plan snapshot.
-   * Runs inside a transaction: validates user + plan exist, then writes the subscription.
+   * Validates the user + plan exist, then writes the subscription.
    */
   async create(dto: CreateSubscriptionDto): Promise<SubscriptionResponseDto> {
-    const user = await this.prisma.user.findUnique({ where: { user_id: dto.user_id } });
+    const userId = parseId(dto.user_id, 'user_id');
+    const planId = parseId(dto.plan_id, 'plan_id');
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
-    const plan = await this.prisma.masterPlan.findUnique({ where: { master_plan_id: dto.plan_id } });
+    const plan = await this.prisma.masterPlan.findUnique({ where: { id: planId } });
     if (!plan || plan.status === (PlanStatus.DELETED as any)) {
       throw new NotFoundException('Plan not found');
     }
@@ -34,8 +38,8 @@ export class SubscriptionService {
 
     const subscription = await this.prisma.subscription.create({
       data: {
-        user_id: dto.user_id,
-        plan_id: dto.plan_id,
+        user_id: userId,
+        plan_id: planId,
         plan_name: plan.plan_name,
         amount_paid: dto.amount_paid ?? plan.price,
         payment_id: dto.payment_id,
@@ -53,19 +57,18 @@ export class SubscriptionService {
     return plainToInstance(SubscriptionResponseDto, subscription, { excludeExtraneousValues: true });
   }
 
-  /** Admin listing: every status (optionally filtered), including soft-deleted rows on request. */
+  /** Admin listing: every status, optionally filtered. */
   async findAllForAdmin(query: ListSubscriptionsQueryDto) {
     const andConditions: Prisma.SubscriptionWhereInput[] = [];
     if (query.status) andConditions.push({ status: query.status as any });
-    if (!query.include_deleted) andConditions.push({ is_deleted: false });
 
     if (query.search) {
       andConditions.push({
         OR: [
           { plan_name: { contains: query.search, mode: 'insensitive' } },
           { payment_id: { contains: query.search, mode: 'insensitive' } },
-          { user: { user_name: { contains: query.search, mode: 'insensitive' } } },
-          { user: { mobile_number: { contains: query.search, mode: 'insensitive' } } },
+          { user: { username: { contains: query.search, mode: 'insensitive' } } },
+          { user: { login: { mobile: { contains: query.search, mode: 'insensitive' } } } },
         ],
       });
     }
@@ -81,7 +84,7 @@ export class SubscriptionService {
   }
 
   async findOneForAdmin(id: string): Promise<SubscriptionResponseDto> {
-    const subscription = await this.prisma.subscription.findUnique({ where: { subscription_id: id } });
+    const subscription = await this.prisma.subscription.findUnique({ where: { id: parseId(id) } });
     if (!subscription) {
       throw new NotFoundException('Subscription not found');
     }
@@ -89,13 +92,14 @@ export class SubscriptionService {
   }
 
   async update(id: string, dto: UpdateSubscriptionDto): Promise<SubscriptionResponseDto> {
-    const subscription = await this.prisma.subscription.findUnique({ where: { subscription_id: id } });
+    const subscriptionId = parseId(id);
+    const subscription = await this.prisma.subscription.findUnique({ where: { id: subscriptionId } });
     if (!subscription) {
       throw new NotFoundException('Subscription not found');
     }
 
     const updated = await this.prisma.subscription.update({
-      where: { subscription_id: id },
+      where: { id: subscriptionId },
       data: {
         status: dto.status as any,
         payment_status: dto.payment_status as any,
@@ -109,21 +113,26 @@ export class SubscriptionService {
     return plainToInstance(SubscriptionResponseDto, updated, { excludeExtraneousValues: true });
   }
 
-  /** Soft delete — subscriptions are purchase records and must never be hard-deleted. */
+  /**
+   * "Delete" a subscription. The schema's status enum has no 'deleted' value, so this
+   * cancels it (status -> cancelled, cancelled_at stamped) rather than removing the row —
+   * subscriptions are purchase records and must never be hard-deleted.
+   */
   async remove(id: string): Promise<void> {
-    const subscription = await this.prisma.subscription.findUnique({ where: { subscription_id: id } });
+    const subscriptionId = parseId(id);
+    const subscription = await this.prisma.subscription.findUnique({ where: { id: subscriptionId } });
     if (!subscription) {
       throw new NotFoundException('Subscription not found');
     }
     await this.prisma.subscription.update({
-      where: { subscription_id: id },
-      data: { is_deleted: true, deleted_at: new Date() },
+      where: { id: subscriptionId },
+      data: { status: SubscriptionStatus.CANCELLED as any, cancelled_at: new Date() },
     });
   }
 
   /** User: their own subscription history (all of their subscriptions, paginated). */
   async findMyHistory(userId: string, query: PaginationQueryDto) {
-    const where: Prisma.SubscriptionWhereInput = { user_id: userId, is_deleted: false };
+    const where: Prisma.SubscriptionWhereInput = { user_id: parseId(userId) };
     return this.paginateAndRespond(where, query, ['created_at', 'start_date', 'expiry_date', 'amount_paid']);
   }
 
@@ -131,8 +140,7 @@ export class SubscriptionService {
   async findMyActive(userId: string): Promise<SubscriptionResponseDto> {
     const subscription = await this.prisma.subscription.findFirst({
       where: {
-        user_id: userId,
-        is_deleted: false,
+        user_id: parseId(userId),
         status: SubscriptionStatus.ACTIVE as any,
         expiry_date: { gt: new Date() },
       },
@@ -148,8 +156,7 @@ export class SubscriptionService {
   async getMyTokenBalance(userId: string): Promise<TokenBalanceResponseDto> {
     const subscription = await this.prisma.subscription.findFirst({
       where: {
-        user_id: userId,
-        is_deleted: false,
+        user_id: parseId(userId),
         status: SubscriptionStatus.ACTIVE as any,
         expiry_date: { gt: new Date() },
       },

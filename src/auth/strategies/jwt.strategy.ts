@@ -4,20 +4,21 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ActorType } from '../../common/enums';
+import { ActorType, AccountStatus, UserStatus } from '../../common/enums';
+import { parseId } from '../../common/utils/parse-id.util';
 
 /**
  * Shape attached to `req.user` for every authenticated request (both admin and user tokens).
- * Controllers/services read from this instead of re-decoding the raw JWT.
+ * Controllers/services read from this instead of re-decoding the raw JWT. `id`/`idWithPrefix`
+ * are exposed as strings (BigInt-safe) even though the DB column is BIGINT.
  */
 export interface CurrentActorPayload {
-  id: string; // admin_id or user_id
-  idWithPrefix: string;
+  id: string; // admin.id or user.id, stringified
+  idWithPrefix?: string; // users only — admin has no id_with_prefix in the schema
   role: ActorType; // 'admin' | 'user'
-  email?: string;
-  adminRole?: string; // super_admin | admin, admin only
+  email?: string; // admin only
   gender?: string; // user only
-  mobile_number?: string; // user only
+  username?: string; // user only
 }
 
 @Injectable()
@@ -34,39 +35,53 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload): Promise<CurrentActorPayload> {
-    // Re-check the actor still exists & is not blocked/deleted/deactivated on every request,
-    // so revoking access takes effect immediately without needing to blacklist tokens.
+    const id = parseId(payload.sub, 'token subject');
+
+    // Re-check the actor still exists & is not blocked/deleted/locked on every request, so
+    // revoking access (via any admin action) takes effect immediately without needing a
+    // token blacklist.
     if (payload.role === ActorType.ADMIN) {
-      const admin = await this.prisma.admin.findUnique({ where: { admin_id: payload.sub } });
-      if (!admin || !admin.is_active || !admin.is_verified) {
-        throw new UnauthorizedException('Admin account is inactive or not verified');
+      const admin = await this.prisma.admin.findUnique({ where: { id } });
+      if (!admin) {
+        throw new UnauthorizedException('Admin not found');
       }
+      if (admin.status !== AccountStatus.ACTIVE) {
+        throw new UnauthorizedException('Admin account is not active');
+      }
+      if (admin.locked_until && admin.locked_until.getTime() > Date.now()) {
+        throw new UnauthorizedException('Admin account is temporarily locked');
+      }
+
       return {
-        id: admin.admin_id,
-        idWithPrefix: admin.admin_id_with_prefix,
+        id: admin.id.toString(),
         role: ActorType.ADMIN,
         email: admin.email,
-        adminRole: admin.role,
       };
     }
 
-    if (payload.role === ActorType.USER) {
-      const user = await this.prisma.user.findUnique({ where: { user_id: payload.sub } });
-      if (!user || user.is_deleted || user.is_blocked) {
-        throw new UnauthorizedException('User account is blocked or deleted');
-      }
-      if (!user.is_active || !user.is_verified) {
-        throw new UnauthorizedException('User account is inactive or not verified');
-      }
-      return {
-        id: user.user_id,
-        idWithPrefix: user.user_id_with_prefix,
-        role: ActorType.USER,
-        gender: user.gender,
-        mobile_number: user.mobile_number,
-      };
+    const user = await this.prisma.user.findUnique({ where: { id }, include: { login: true } });
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    if (user.status === UserStatus.DELETED) {
+      throw new UnauthorizedException('This account has been deleted');
+    }
+    if (user.status === UserStatus.BLOCKED) {
+      throw new UnauthorizedException('This account has been blocked');
+    }
+    if (user.status !== UserStatus.VERIFIED) {
+      throw new UnauthorizedException('This account is pending verification');
+    }
+    if (!user.login || user.login.status !== AccountStatus.ACTIVE) {
+      throw new UnauthorizedException('This account is locked or inactive — contact support');
     }
 
-    throw new UnauthorizedException('Invalid token');
+    return {
+      id: user.id.toString(),
+      idWithPrefix: user.id_with_prefix,
+      role: ActorType.USER,
+      gender: user.gender,
+      username: user.username,
+    };
   }
 }

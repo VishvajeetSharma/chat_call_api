@@ -4,7 +4,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { AdminModule } from './admin/admin.module';
 import { UserModule } from './user/user.module';
-import { MasterUsageConfigModule } from './master-usage-config/master-usage-config.module';
+import { MasterTokenConfigModule } from './master-token-config/master-token-config.module';
 import { MasterPlanModule } from './master-plan/master-plan.module';
 import { SubscriptionModule } from './subscription/subscription.module';
 import { BlockModule } from './block/block.module';
@@ -16,7 +16,7 @@ import { BlockModule } from './block/block.module';
     AuthModule,
     AdminModule,
     UserModule,
-    MasterUsageConfigModule,
+    MasterTokenConfigModule,
     MasterPlanModule,
     SubscriptionModule,
     BlockModule,

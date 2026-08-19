@@ -1,42 +1,29 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsIn, IsOptional } from 'class-validator';
+import { IsEnum, IsIn, IsOptional } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { Gender, UserStatus } from '../../common/enums';
 
 // Extends the shared pagination/search/sort params with user-list-specific filters.
-// Kept as its own class so these filters don't leak into unrelated list endpoints.
 export class ListUsersQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({
     description: 'Field to sort by',
     default: 'created_at',
-    enum: ['created_at', 'updated_at', 'full_name', 'user_name', 'last_seen', 'last_login'],
+    enum: ['created_at', 'updated_at', 'full_name', 'username'],
   })
   @IsOptional()
-  @IsIn(['created_at', 'updated_at', 'full_name', 'user_name', 'last_seen', 'last_login'])
+  @IsIn(['created_at', 'updated_at', 'full_name', 'username'])
   sortBy?: string = 'created_at';
 
-  @ApiPropertyOptional({ description: 'Filter by gender', enum: ['male', 'female', 'other'] })
+  @ApiPropertyOptional({ enum: Gender, description: 'Filter by gender' })
   @IsOptional()
-  @IsIn(['male', 'female', 'other'])
-  gender?: string;
+  @IsEnum(Gender)
+  gender?: Gender;
 
-  @ApiPropertyOptional({ description: 'Filter by active status (admin only)' })
+  @ApiPropertyOptional({
+    enum: UserStatus,
+    description: 'Filter by status (admin only — regular users are always restricted to status=verified)',
+  })
   @IsOptional()
-  @Type(() => Boolean)
-  is_active?: boolean;
-
-  @ApiPropertyOptional({ description: 'Filter by verified status (admin only)' })
-  @IsOptional()
-  @Type(() => Boolean)
-  is_verified?: boolean;
-
-  @ApiPropertyOptional({ description: 'Filter by blocked status (admin only)' })
-  @IsOptional()
-  @Type(() => Boolean)
-  is_blocked?: boolean;
-
-  @ApiPropertyOptional({ description: 'Filter by deleted status (admin only)' })
-  @IsOptional()
-  @Type(() => Boolean)
-  is_deleted?: boolean;
+  @IsEnum(UserStatus)
+  status?: UserStatus;
 }
