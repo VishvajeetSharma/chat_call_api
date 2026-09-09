@@ -14,6 +14,7 @@ import { CurrentActorPayload } from './strategies/jwt.strategy';
 import { AdminResponseDto } from '../admin/dto/admin-response.dto';
 import { UserResponseDto } from '../user/dto/user-response.dto';
 import { parseId } from '../common/utils/parse-id.util';
+import type { StringValue } from 'ms';
 
 // Failed-login policy for admins: temporary, auto-expiring lock via locked_until.
 const ADMIN_MAX_FAILED_ATTEMPTS = 5;
@@ -32,7 +33,9 @@ export class AuthService {
   ) {}
 
   async loginAdmin(dto: AdminLoginDto, loginIp?: string): Promise<LoginResponseDto> {
-    const admin = await this.prisma.admin.findUnique({ where: { email: dto.email } });
+    const admin = await this.prisma.admin.findFirst({
+      where: { OR: [{ email: dto.identifier }, { mobile: dto.identifier }] },
+    });
     if (!admin) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -217,8 +220,8 @@ export class AuthService {
   }
 
   private buildLoginResponse(payload: JwtPayload, idWithPrefix: string | undefined): LoginResponseDto {
-    const expiresIn = this.config.get<string>('JWT_EXPIRES_IN') || '1d';
-    const refreshExpiresIn = this.config.get<string>('REFRESH_TOKEN_EXPIRES_IN') || '30d';
+    const expiresIn = (this.config.get<string>('JWT_EXPIRES_IN') || '1d') as StringValue;
+    const refreshExpiresIn = (this.config.get<string>('REFRESH_TOKEN_EXPIRES_IN') || '30d') as StringValue;
 
     const access_token = this.jwtService.sign(payload, { expiresIn });
     const refresh_token = this.jwtService.sign(payload, {
