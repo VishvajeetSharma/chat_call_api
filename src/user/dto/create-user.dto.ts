@@ -17,11 +17,11 @@ export class CreateUserDto {
   @MaxLength(100)
   full_name!: string;
 
-  @ApiProperty({ example: '+919876543210', description: 'Unique mobile number' })
+  @ApiProperty({ example: '+919876543210', description: 'Unique mobile number in +91XXXXXXXXXX format' })
   @IsString()
   @IsNotEmpty({ message: 'mobile is required' })
-  @Matches(/^\+?[0-9]{7,15}$/, {
-    message: 'mobile must be a valid phone number (7-15 digits, optional leading +)',
+  @Matches(/^\+91[6-9]\d{9}$/, {
+    message: 'mobile must be a valid Indian mobile number in +91XXXXXXXXXX format',
   })
   mobile!: string;
 

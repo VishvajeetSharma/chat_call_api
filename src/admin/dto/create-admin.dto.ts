@@ -13,11 +13,11 @@ export class CreateAdminDto {
   @IsNotEmpty({ message: 'email is required' })
   email!: string;
 
-  @ApiPropertyOptional({ example: '+919876543210', description: 'Unique mobile number (optional)' })
+  @ApiPropertyOptional({ example: '+919876543210', description: 'Unique mobile number in +91XXXXXXXXXX format (optional)' })
   @IsOptional()
   @IsString()
-  @Matches(/^\+?[0-9]{7,15}$/, {
-    message: 'mobile must be a valid phone number (7-15 digits, optional leading +)',
+  @Matches(/^\+91[6-9]\d{9}$/, {
+    message: 'mobile must be a valid Indian mobile number in +91XXXXXXXXXX format',
   })
   mobile?: string;
 

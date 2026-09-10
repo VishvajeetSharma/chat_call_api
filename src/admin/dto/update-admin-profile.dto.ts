@@ -11,8 +11,8 @@ export class UpdateAdminProfileDto {
   @ApiPropertyOptional({ example: '+919876543210' })
   @IsOptional()
   @IsString()
-  @Matches(/^\+?[0-9]{7,15}$/, {
-    message: 'mobile must be a valid phone number (7-15 digits, optional leading +)',
+  @Matches(/^\+91[6-9]\d{9}$/, {
+    message: 'mobile must be a valid Indian mobile number in +91XXXXXXXXXX format',
   })
   mobile?: string;
 

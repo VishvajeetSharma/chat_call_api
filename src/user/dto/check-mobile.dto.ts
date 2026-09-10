@@ -2,11 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, Matches } from 'class-validator';
 
 export class CheckMobileDto {
-  @ApiProperty({ example: '+919876543210', description: 'mobile to check for existence' })
+  @ApiProperty({ example: '+919876543210', description: 'mobile to check for existence in +91XXXXXXXXXX format' })
   @IsString()
   @IsNotEmpty({ message: 'mobile is required' })
-  @Matches(/^\+?[0-9]{7,15}$/, {
-    message: 'mobile must be a valid phone number (7-15 digits, optional leading +)',
+  @Matches(/^\+91[6-9]\d{9}$/, {
+    message: 'mobile must be a valid Indian mobile number in +91XXXXXXXXXX format',
   })
   mobile!: string;
 }
