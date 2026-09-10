@@ -105,7 +105,13 @@ Full CRUD. One config per `feature_name` + `usage_unit` pair (enforced).
 
 ### Master Plans (`/master-plans`)
 - Admin: full CRUD + `PATCH :id/status`. Deleting is a soft delete (`status -> deleted`).
-- Public: `GET /master-plans/active`, `GET /master-plans/active/:id` — only ever `status=active`.
+- Admin list: `GET /master-plans` supports `page`, `limit`, `search` (plan name/description),
+  `status`, `is_popular`, `is_recommended`, `min_price`, `max_price`, `sortBy`, and `sortOrder`.
+  Supported sort fields are `created_at`, `updated_at`, `price`, `tokens`, `validity_days`,
+  `discount_percentage`, `display_order`, `plan_name`, `is_popular`, and `is_recommended`.
+- Public: `GET /master-plans/active` supports `page`, `limit`, `search`, `is_popular`,
+  `is_recommended`, `min_price`, `max_price`, `sortBy`, and `sortOrder`; it only ever returns
+  `status=active`. `GET /master-plans/active/:id` also only resolves active plans.
 
 ### Subscriptions (`/subscriptions`)
 - Admin: create (grants a plan to a user, snapshots plan/tokens/price), list/filter by status,

@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,6 +8,7 @@ import { UpdateMasterPlanDto } from './dto/update-master-plan.dto';
 import { ChangePlanStatusDto } from './dto/change-plan-status.dto';
 import { MasterPlanResponseDto } from './dto/master-plan-response.dto';
 import { ListMasterPlansQueryDto } from './dto/list-master-plans-query.dto';
+import { ListActiveMasterPlansQueryDto } from './dto/list-active-master-plans-query.dto';
 import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 import { PlanStatus } from '../common/enums';
 
@@ -21,35 +22,104 @@ export class MasterPlanService {
       throw new ConflictException('plan_name already exists');
     }
 
-    const plan = await this.prisma.masterPlan.create({
-      data: {
-        plan_name: dto.plan_name,
-        price: dto.price,
-        tokens: dto.tokens,
-        validity_days: dto.validity_days,
-        description: dto.description,
-        discount_percentage: dto.discount_percentage,
-        is_popular: dto.is_popular ?? false,
-        is_recommended: dto.is_recommended ?? false,
-        display_order: dto.display_order ?? 0,
-      },
-    });
+    let plan;
+    try {
+      plan = await this.prisma.masterPlan.create({
+        data: {
+          plan_name: dto.plan_name,
+          price: dto.price,
+          tokens: dto.tokens,
+          validity_days: dto.validity_days,
+          description: dto.description,
+          discount_percentage: dto.discount_percentage,
+          is_popular: dto.is_popular ?? false,
+          is_recommended: dto.is_recommended ?? false,
+          display_order: dto.display_order ?? 0,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('plan_name already exists');
+      }
+      throw error;
+    }
 
-    return plainToInstance(MasterPlanResponseDto, plan, { excludeExtraneousValues: true });
+    return this.toResponse(plan);
   }
 
   /** Admin listing: every status, with optional status filter + search across plan_name/description. */
   async findAllForAdmin(query: ListMasterPlansQueryDto) {
+    if (query.min_price !== undefined && query.max_price !== undefined && query.min_price > query.max_price) {
+      throw new BadRequestException('min_price cannot be greater than max_price');
+    }
+
     const andConditions: Prisma.MasterPlanWhereInput[] = [];
     if (query.status) andConditions.push({ status: query.status as any });
+    if (query.is_popular !== undefined) andConditions.push({ is_popular: query.is_popular });
+    if (query.is_recommended !== undefined) andConditions.push({ is_recommended: query.is_recommended });
+    if (query.min_price !== undefined || query.max_price !== undefined) {
+      andConditions.push({
+        price: {
+          gte: query.min_price,
+          lte: query.max_price,
+        },
+      });
+    }
 
-    return this.paginate(query, andConditions, ['created_at', 'updated_at', 'price', 'display_order', 'plan_name']);
+    return this.paginate(
+      query,
+      andConditions,
+      [
+        'created_at',
+        'updated_at',
+        'price',
+        'tokens',
+        'validity_days',
+        'discount_percentage',
+        'display_order',
+        'plan_name',
+        'is_popular',
+        'is_recommended',
+      ],
+      'display_order',
+    );
   }
 
   /** Public/user listing: active plans only, never exposes inactive or deleted plans. */
-  async findActive(query: PaginationQueryDto) {
+  async findActive(query: ListActiveMasterPlansQueryDto) {
+    if (query.min_price !== undefined && query.max_price !== undefined && query.min_price > query.max_price) {
+      throw new BadRequestException('min_price cannot be greater than max_price');
+    }
+
     const andConditions: Prisma.MasterPlanWhereInput[] = [{ status: PlanStatus.ACTIVE as any }];
-    return this.paginate(query, andConditions, ['created_at', 'price', 'display_order', 'plan_name'], 'display_order');
+    if (query.is_popular !== undefined) andConditions.push({ is_popular: query.is_popular });
+    if (query.is_recommended !== undefined) andConditions.push({ is_recommended: query.is_recommended });
+    if (query.min_price !== undefined || query.max_price !== undefined) {
+      andConditions.push({
+        price: {
+          gte: query.min_price,
+          lte: query.max_price,
+        },
+      });
+    }
+
+    return this.paginate(
+      query,
+      andConditions,
+      [
+        'created_at',
+        'updated_at',
+        'price',
+        'tokens',
+        'validity_days',
+        'discount_percentage',
+        'display_order',
+        'plan_name',
+        'is_popular',
+        'is_recommended',
+      ],
+      'display_order',
+    );
   }
 
   private async paginate(
@@ -62,11 +132,12 @@ export class MasterPlanService {
     const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
 
-    if (query.search) {
+    const search = query.search?.trim();
+    if (search) {
       andConditions.push({
         OR: [
-          { plan_name: { contains: query.search, mode: 'insensitive' } },
-          { description: { contains: query.search, mode: 'insensitive' } },
+          { plan_name: { contains: search, mode: 'insensitive' } },
+          { description: { contains: search, mode: 'insensitive' } },
         ],
       });
     }
@@ -77,11 +148,16 @@ export class MasterPlanService {
 
     const [total, plans] = await this.prisma.$transaction([
       this.prisma.masterPlan.count({ where }),
-      this.prisma.masterPlan.findMany({ where, orderBy: { [sortBy]: sortOrder }, skip, take: limit }),
+      this.prisma.masterPlan.findMany({
+        where,
+        orderBy: [{ [sortBy]: sortOrder }, { id: 'asc' }],
+        skip,
+        take: limit,
+      }),
     ]);
 
     return {
-      data: plans.map((p) => plainToInstance(MasterPlanResponseDto, p, { excludeExtraneousValues: true })),
+      data: plans.map((plan) => this.toResponse(plan)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 },
     };
   }
@@ -92,7 +168,7 @@ export class MasterPlanService {
     if (!plan) {
       throw new NotFoundException('Plan not found');
     }
-    return plainToInstance(MasterPlanResponseDto, plan, { excludeExtraneousValues: true });
+    return this.toResponse(plan);
   }
 
   /** Public details view — only ever resolves an active plan. */
@@ -101,7 +177,7 @@ export class MasterPlanService {
     if (!plan || plan.status !== PlanStatus.ACTIVE) {
       throw new NotFoundException('Plan not found');
     }
-    return plainToInstance(MasterPlanResponseDto, plan, { excludeExtraneousValues: true });
+    return this.toResponse(plan);
   }
 
   async update(id: string, dto: UpdateMasterPlanDto): Promise<MasterPlanResponseDto> {
@@ -117,22 +193,28 @@ export class MasterPlanService {
       }
     }
 
-    const updated = await this.prisma.masterPlan.update({
-      where: { id: parseId(id) },
-      data: {
-        plan_name: dto.plan_name,
-        price: dto.price,
-        tokens: dto.tokens,
-        validity_days: dto.validity_days,
-        description: dto.description,
-        discount_percentage: dto.discount_percentage,
-        is_popular: dto.is_popular,
-        is_recommended: dto.is_recommended,
-        display_order: dto.display_order,
-      },
-    });
+    const data: Prisma.MasterPlanUpdateInput = {};
+    if (dto.plan_name !== undefined) data.plan_name = dto.plan_name;
+    if (dto.price !== undefined) data.price = dto.price;
+    if (dto.tokens !== undefined) data.tokens = dto.tokens;
+    if (dto.validity_days !== undefined) data.validity_days = dto.validity_days;
+    if (dto.description !== undefined) data.description = dto.description;
+    if (dto.discount_percentage !== undefined) data.discount_percentage = dto.discount_percentage;
+    if (dto.is_popular !== undefined) data.is_popular = dto.is_popular;
+    if (dto.is_recommended !== undefined) data.is_recommended = dto.is_recommended;
+    if (dto.display_order !== undefined) data.display_order = dto.display_order;
 
-    return plainToInstance(MasterPlanResponseDto, updated, { excludeExtraneousValues: true });
+    let updated;
+    try {
+      updated = await this.prisma.masterPlan.update({ where: { id: parseId(id) }, data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('plan_name already exists');
+      }
+      throw error;
+    }
+
+    return this.toResponse(updated);
   }
 
   async changeStatus(id: string, dto: ChangePlanStatusDto): Promise<MasterPlanResponseDto> {
@@ -149,7 +231,7 @@ export class MasterPlanService {
       },
     });
 
-    return plainToInstance(MasterPlanResponseDto, updated, { excludeExtraneousValues: true });
+    return this.toResponse(updated);
   }
 
   /** Soft delete: status -> deleted, deleted_at stamped. Never a hard delete (subscriptions reference plan_id). */
@@ -162,5 +244,23 @@ export class MasterPlanService {
       where: { id: parseId(id) },
       data: { status: PlanStatus.DELETED as any, deleted_at: new Date() },
     });
+  }
+
+  private toResponse(plan: {
+    id: bigint;
+    price: Prisma.Decimal;
+    discount_percentage: Prisma.Decimal | null;
+    [key: string]: unknown;
+  }): MasterPlanResponseDto {
+    return plainToInstance(
+      MasterPlanResponseDto,
+      {
+        ...plan,
+        id: plan.id.toString(),
+        price: plan.price.toString(),
+        discount_percentage: plan.discount_percentage?.toString(),
+      },
+      { excludeExtraneousValues: true },
+    );
   }
 }

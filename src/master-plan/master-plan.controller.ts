@@ -16,7 +16,7 @@ import { UpdateMasterPlanDto } from './dto/update-master-plan.dto';
 import { ChangePlanStatusDto } from './dto/change-plan-status.dto';
 import { MasterPlanResponseDto } from './dto/master-plan-response.dto';
 import { ListMasterPlansQueryDto } from './dto/list-master-plans-query.dto';
-import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
+import { ListActiveMasterPlansQueryDto } from './dto/list-active-master-plans-query.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ActorTypesGuard } from '../auth/guards/actor-types.guard';
 import { ActorTypes } from '../auth/decorators/actor-types.decorator';
@@ -57,9 +57,9 @@ export class MasterPlanController {
   }
 
   @Get('active')
-  @ApiOperation({ summary: 'List only active plans (public — used for the plan selection screen)' })
+  @ApiOperation({ summary: 'List only active plans with search/sort/filter (public)' })
   @ApiOkResponse({ description: 'Paginated list of active plans' })
-  async findActive(@Query() query: PaginationQueryDto) {
+  async findActive(@Query() query: ListActiveMasterPlansQueryDto) {
     const result = await this.service.findActive(query);
     return { success: true, message: 'Active plans fetched successfully', ...result };
   }
