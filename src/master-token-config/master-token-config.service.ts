@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +15,7 @@ export class MasterTokenConfigService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(dto: CreateMasterTokenConfigDto): Promise<MasterTokenConfigResponseDto> {
+    this.validateFeatureUnit(dto.feature_name, dto.usage_unit);
     const existing = await this.prisma.masterTokenConfig.findFirst({
       where: { feature_name: dto.feature_name as any, usage_unit: dto.usage_unit as any },
     });
@@ -22,16 +23,24 @@ export class MasterTokenConfigService {
       throw new ConflictException('A usage config for this feature_name and usage_unit already exists');
     }
 
-    const config = await this.prisma.masterTokenConfig.create({
-      data: {
-        feature_name: dto.feature_name as any,
-        usage_unit: dto.usage_unit as any,
-        token_per_unit: dto.token_per_unit,
-        status: (dto.status ?? ConfigStatus.ACTIVE) as any,
-      },
-    });
+    let config;
+    try {
+      config = await this.prisma.masterTokenConfig.create({
+        data: {
+          feature_name: dto.feature_name as any,
+          usage_unit: dto.usage_unit as any,
+          token_per_unit: dto.token_per_unit,
+          status: (dto.status ?? ConfigStatus.ACTIVE) as any,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('A usage config for this feature_name and usage_unit already exists');
+      }
+      throw error;
+    }
 
-    return plainToInstance(MasterTokenConfigResponseDto, config, { excludeExtraneousValues: true });
+    return this.toResponse(config);
   }
 
   async findAll(query: ListMasterTokenConfigQueryDto) {
@@ -72,7 +81,7 @@ export class MasterTokenConfigService {
     ]);
 
     return {
-      data: items.map((c) => plainToInstance(MasterTokenConfigResponseDto, c, { excludeExtraneousValues: true })),
+      data: items.map((config) => this.toResponse(config)),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) || 1 },
     };
   }
@@ -82,7 +91,7 @@ export class MasterTokenConfigService {
     if (!config) {
       throw new NotFoundException('Usage config not found');
     }
-    return plainToInstance(MasterTokenConfigResponseDto, config, { excludeExtraneousValues: true });
+    return this.toResponse(config);
   }
 
   async update(id: string, dto: UpdateMasterTokenConfigDto): Promise<MasterTokenConfigResponseDto> {
@@ -94,6 +103,7 @@ export class MasterTokenConfigService {
 
     const nextFeature = dto.feature_name ?? config.feature_name;
     const nextUnit = dto.usage_unit ?? config.usage_unit;
+    this.validateFeatureUnit(nextFeature, nextUnit);
     if (dto.feature_name || dto.usage_unit) {
       const clash = await this.prisma.masterTokenConfig.findFirst({
         where: { id: { not: configId }, feature_name: nextFeature as any, usage_unit: nextUnit as any },
@@ -103,17 +113,23 @@ export class MasterTokenConfigService {
       }
     }
 
-    const updated = await this.prisma.masterTokenConfig.update({
-      where: { id: configId },
-      data: {
-        feature_name: dto.feature_name as any,
-        usage_unit: dto.usage_unit as any,
-        token_per_unit: dto.token_per_unit,
-        status: dto.status as any,
-      },
-    });
+    const data: Prisma.MasterTokenConfigUpdateInput = {};
+    if (dto.feature_name !== undefined) data.feature_name = dto.feature_name as any;
+    if (dto.usage_unit !== undefined) data.usage_unit = dto.usage_unit as any;
+    if (dto.token_per_unit !== undefined) data.token_per_unit = dto.token_per_unit;
+    if (dto.status !== undefined) data.status = dto.status as any;
 
-    return plainToInstance(MasterTokenConfigResponseDto, updated, { excludeExtraneousValues: true });
+    let updated;
+    try {
+      updated = await this.prisma.masterTokenConfig.update({ where: { id: configId }, data });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('A usage config for this feature_name and usage_unit already exists');
+      }
+      throw error;
+    }
+
+    return this.toResponse(updated);
   }
 
   async remove(id: string): Promise<void> {
@@ -123,5 +139,29 @@ export class MasterTokenConfigService {
       throw new NotFoundException('Usage config not found');
     }
     await this.prisma.masterTokenConfig.delete({ where: { id: configId } });
+  }
+
+  private validateFeatureUnit(featureName: string, usageUnit: string): void {
+    const isChat = featureName === FeatureName.CHAT_MESSAGE;
+    const valid = isChat ? usageUnit === UsageUnit.MESSAGE : usageUnit === UsageUnit.MINUTE || usageUnit === UsageUnit.SECOND;
+    if (!valid) {
+      throw new BadRequestException(
+        isChat
+          ? 'chat_message can only use the message unit'
+          : `${featureName} can only use the minute or second unit`,
+      );
+    }
+  }
+
+  private toResponse(config: { id: bigint; token_per_unit: Prisma.Decimal; [key: string]: unknown }): MasterTokenConfigResponseDto {
+    return plainToInstance(
+      MasterTokenConfigResponseDto,
+      {
+        ...config,
+        id: config.id.toString(),
+        token_per_unit: config.token_per_unit.toString(),
+      },
+      { excludeExtraneousValues: true },
+    );
   }
 }

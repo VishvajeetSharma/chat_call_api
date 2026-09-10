@@ -40,6 +40,7 @@ enum FeatureName {
 enum UsageUnit {
   minute
   message
+  second
 }
 
 enum ConfigStatus {
@@ -188,6 +189,7 @@ model MasterTokenConfig {
   created_at     DateTime     @default(now())
   updated_at     DateTime?    @updatedAt
 
+  @@unique([feature_name, usage_unit])
   @@map("master_token_config")
 }
 

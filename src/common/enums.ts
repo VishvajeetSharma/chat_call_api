@@ -31,6 +31,7 @@ export enum FeatureName {
 export enum UsageUnit {
   MINUTE = 'minute',
   MESSAGE = 'message',
+  SECOND = 'second',
 }
 
 export enum ConfigStatus {
