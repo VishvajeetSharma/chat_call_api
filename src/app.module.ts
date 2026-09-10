@@ -8,6 +8,7 @@ import { MasterTokenConfigModule } from './master-token-config/master-token-conf
 import { MasterPlanModule } from './master-plan/master-plan.module';
 import { SubscriptionModule } from './subscription/subscription.module';
 import { BlockModule } from './block/block.module';
+import { HealthController } from './health.controller';
 
 @Module({
   imports: [
@@ -21,5 +22,6 @@ import { BlockModule } from './block/block.module';
     SubscriptionModule,
     BlockModule,
   ],
+  controllers: [HealthController],
 })
 export class AppModule {}

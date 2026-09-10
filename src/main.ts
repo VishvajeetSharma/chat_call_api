@@ -9,6 +9,7 @@ import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.setGlobalPrefix('api/v1');
 
   // Ensure the uploads root exists, then serve it statically at /uploads/*
   const uploadsRoot = join(process.cwd(), 'uploads');
