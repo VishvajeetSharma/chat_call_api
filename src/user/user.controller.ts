@@ -46,13 +46,17 @@ import { CurrentActor } from '../auth/decorators/current-actor.decorator';
 import { ActorType } from '../common/enums';
 import { imageUploadOptions, buildFileUrl } from '../common/config/multer.config';
 import { CurrentActorPayload } from '../auth/strategies/jwt.strategy';
+import { AuthService } from '../auth/auth.service';
 
 const PROFILE_PICTURE_SUBFOLDER = 'profile-pictures';
 
 @ApiTags('User')
 @Controller('users')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly authService: AuthService,
+  ) {}
 
   @Get('check-username')
   @HttpCode(HttpStatus.OK)
@@ -68,14 +72,27 @@ export class UserController {
 
   @Get('check-mobile')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Check whether a mobile number is already registered' })
-  @ApiOkResponse({ description: 'Existence check result', type: ExistenceCheckResponseDto })
+  @ApiOperation({ summary: 'Login-style mobile existence check: existing user receives JWT tokens, otherwise a sign-up message is returned' })
+  @ApiOkResponse({ description: 'Existing user login response or not-registered sign-up message' })
   @ApiBadRequestResponse({ description: 'Validation failed' })
   async checkMobile(
     @Query() query: CheckMobileDto,
-  ): Promise<{ success: boolean; message: string; data: ExistenceCheckResponseDto }> {
+  ): Promise<{ success: boolean; message: string; data?: ExistenceCheckResponseDto | any }> {
     const result = await this.userService.checkMobileExists(query.mobile);
-    return { success: true, message: 'Mobile number availability checked', data: result };
+
+    if (!result.exists) {
+      return {
+        success: false,
+        message: 'User not registered, sign up first',
+      };
+    }
+
+    const loginResult = await this.authService.loginUserByMobile(query.mobile);
+    return {
+      success: true,
+      message: 'User login successful',
+      data: loginResult,
+    };
   }
 
   @Post()

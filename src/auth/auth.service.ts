@@ -84,6 +84,57 @@ export class AuthService {
     return response;
   }
 
+  async loginUserByMobile(mobile: string): Promise<LoginResponseDto> {
+    const login = await this.prisma.userLogin.findUnique({
+      where: { mobile },
+      include: { user: true },
+    });
+
+    if (!login) {
+      throw new NotFoundException('User not registered, sign up first');
+    }
+
+    if (login.status === AccountStatus.LOCKED) {
+      throw new ForbiddenException(
+        'Account locked due to too many failed login attempts. Contact support to unlock it.',
+      );
+    }
+
+    if (login.status !== AccountStatus.ACTIVE) {
+      throw new ForbiddenException(`Account is ${login.status}`);
+    }
+    if (!login.is_mobile_verified) {
+      throw new ForbiddenException('Please verify your mobile number before logging in');
+    }
+    if (login.user.status === UserStatus.DELETED) {
+      throw new ForbiddenException('This account has been deleted');
+    }
+    if (login.user.status === UserStatus.BLOCKED) {
+      throw new ForbiddenException('This account has been blocked');
+    }
+    if (login.user.status !== UserStatus.VERIFIED) {
+      throw new ForbiddenException('Your account is pending admin verification');
+    }
+
+    const payload: JwtPayload = { sub: login.user.id.toString(), role: ActorType.USER };
+    const response = this.buildLoginResponse(payload, login.user.id_with_prefix);
+    const hashedRefreshToken = await bcrypt.hash(response.refresh_token, 10);
+
+    await this.prisma.$transaction([
+      this.prisma.userLogin.update({
+        where: { id: login.id },
+        data: { failed_login_attempts: 0, refresh_token: hashedRefreshToken },
+      }),
+      this.prisma.userActivity.upsert({
+        where: { user_id: login.user.id },
+        create: { user_id: login.user.id, is_online: true, last_login_at: new Date(), last_active_at: new Date() },
+        update: { is_online: true, last_login_at: new Date(), last_seen_at: new Date(), last_active_at: new Date() },
+      }),
+    ]);
+
+    return response;
+  }
+
   async loginUser(dto: UserLoginDto): Promise<LoginResponseDto> {
     const login = await this.prisma.userLogin.findFirst({
       where: { OR: [{ mobile: dto.identifier }, { user: { username: dto.identifier } }] },
