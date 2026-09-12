@@ -1,25 +1,14 @@
 import { BadRequestException, HttpException, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import * as bcrypt from 'bcrypt';
 import { OtpService } from './otp.service';
-import { PrismaService } from '../prisma/prisma.service';
 import { SmsService } from '../sms/sms.service';
 
 describe('OtpService', () => {
   let service: OtpService;
-  let prisma: { otpVerification: { findUnique: jest.Mock; delete: jest.Mock; create: jest.Mock; update: jest.Mock } };
   let sms: { sendOtp: jest.Mock };
 
   beforeEach(async () => {
-    prisma = {
-      otpVerification: {
-        findUnique: jest.fn(),
-        delete: jest.fn(),
-        create: jest.fn(),
-        update: jest.fn(),
-      },
-    };
     sms = {
       sendOtp: jest.fn().mockResolvedValue(undefined),
     };
@@ -27,10 +16,6 @@ describe('OtpService', () => {
     const module = await Test.createTestingModule({
       providers: [
         OtpService,
-        {
-          provide: PrismaService,
-          useValue: prisma,
-        },
         {
           provide: SmsService,
           useValue: sms,
@@ -60,10 +45,7 @@ describe('OtpService', () => {
   });
 
   it('generates and sends OTP successfully with a clean message', async () => {
-    prisma.otpVerification.findUnique.mockResolvedValue(null);
-    prisma.otpVerification.create.mockResolvedValue({});
     sms.sendOtp.mockResolvedValue(undefined);
-
     const result = await service.sendOtp('+919876543210');
 
     expect(result).toEqual({ success: true, message: 'OTP sent successfully' });
@@ -71,47 +53,40 @@ describe('OtpService', () => {
   });
 
   it('rejects resend before cooldown finishes', async () => {
-    prisma.otpVerification.findUnique.mockResolvedValue({
-      mobile: '+919876543210',
-      created_at: new Date(Date.now() - 5_000),
-    });
+    sms.sendOtp.mockResolvedValue(undefined);
+    await service.sendOtp('+919876543210');
 
     await expect(service.sendOtp('+919876543210')).rejects.toBeInstanceOf(HttpException);
   });
 
   it('returns a generic internal error when provider sending fails', async () => {
-    prisma.otpVerification.findUnique.mockResolvedValue(null);
-    prisma.otpVerification.create.mockResolvedValue({});
     sms.sendOtp.mockRejectedValue(new Error('provider failed'));
-    prisma.otpVerification.delete.mockResolvedValue({});
 
     await expect(service.sendOtp('+919876543210')).rejects.toBeInstanceOf(InternalServerErrorException);
   });
 
   it('handles correct OTP verification success without leaking the code', async () => {
+    sms.sendOtp.mockResolvedValue(undefined);
+    await service.sendOtp('+919876543210');
+
     const otp = '123456';
-    const hash = await bcrypt.hash(otp, 10);
-    prisma.otpVerification.findUnique.mockResolvedValue({
-      mobile: '+919876543210',
-      otp_hash: hash,
-      expires_at: new Date(Date.now() + 60_000),
-      attempts: 0,
+    const sentOtp = await service['otpStore'].get('+919876543210')?.otp;
+
+    await expect(service.verifyOtp('+919876543210', sentOtp ?? otp)).resolves.toEqual({
+      success: true,
+      message: 'OTP verified successfully',
     });
-    prisma.otpVerification.delete.mockResolvedValue({});
-
-    const result = await service.verifyOtp('+919876543210', otp);
-
-    expect(result).toEqual({ success: true, message: 'OTP verified successfully' });
   });
 
   it('surfaces an expired OTP message after deletion', async () => {
-    prisma.otpVerification.findUnique.mockResolvedValue({
-      mobile: '+919876543210',
-      otp_hash: 'fake',
-      expires_at: new Date(Date.now() - 60_000),
-      attempts: 0,
-    });
-    prisma.otpVerification.delete.mockResolvedValue({});
+    sms.sendOtp.mockResolvedValue(undefined);
+    await service.sendOtp('+919876543210');
+
+    const record = service['otpStore'].get('+919876543210');
+    if (record) {
+      record.expiresAt = new Date(Date.now() - 60_000);
+      service['otpStore'].set('+919876543210', record);
+    }
 
     await expect(service.verifyOtp('+919876543210', '123456')).resolves.toEqual({
       success: false,

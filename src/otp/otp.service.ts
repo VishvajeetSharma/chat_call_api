@@ -6,10 +6,16 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as bcrypt from 'bcrypt';
 import { randomInt } from 'crypto';
-import { PrismaService } from '../prisma/prisma.service';
 import { SmsService } from '../sms/sms.service';
+
+interface OtpRecord {
+  otp: string;
+  expiresAt: Date;
+  attempts: number;
+  verified: boolean;
+  createdAt: Date;
+}
 
 @Injectable()
 export class OtpService {
@@ -23,9 +29,9 @@ export class OtpService {
   private readonly verifyRateLimitMaxRequests: number;
   private readonly sendRateMap = new Map<string, { count: number; startedAt: Date }>();
   private readonly verifyRateMap = new Map<string, { count: number; startedAt: Date }>();
+  private readonly otpStore = new Map<string, OtpRecord>();
 
   constructor(
-    private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly smsService: SmsService,
   ) {
@@ -65,34 +71,27 @@ export class OtpService {
 
     await this.enforceRateLimit(this.sendRateMap, normalizedMobile, this.sendRateLimitWindowSeconds, this.sendRateLimitMaxRequests, 'send-otp');
 
-    const existing = await this.prisma.otpVerification.findUnique({ where: { mobile: normalizedMobile } });
-    if (existing) {
-      const secondsSinceCreate = Math.floor((Date.now() - existing.created_at.getTime()) / 1000);
-      if (secondsSinceCreate < this.resendCooldownSeconds) {
-        throw new HttpException({ success: false, message: 'Please wait before requesting another OTP' }, 429);
-      }
-      await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } });
+    const existing = this.otpStore.get(normalizedMobile);
+    if (existing && Date.now() < existing.createdAt.getTime() + this.resendCooldownSeconds * 1000) {
+      throw new HttpException({ success: false, message: 'Please wait before requesting another OTP' }, 429);
     }
 
     const otp = this.generateOtp();
-    const otpHash = await bcrypt.hash(otp, 10);
     const expiresAt = new Date(Date.now() + this.otpExpiryMinutes * 60 * 1000);
 
     try {
-      await this.prisma.otpVerification.create({
-        data: {
-          mobile: normalizedMobile,
-          otp_hash: otpHash,
-          expires_at: expiresAt,
-          attempts: 0,
-          verified: false,
-        },
+      this.otpStore.set(normalizedMobile, {
+        otp,
+        expiresAt,
+        attempts: 0,
+        verified: false,
+        createdAt: new Date(),
       });
 
       await this.smsService.sendOtp(normalizedMobile, otp);
       return { success: true, message: 'OTP sent successfully' };
     } catch (error) {
-      await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } }).catch(() => undefined);
+      this.otpStore.delete(normalizedMobile);
       if (error instanceof HttpException && error.getStatus() === 429) {
         throw error;
       }
@@ -112,38 +111,34 @@ export class OtpService {
 
     await this.enforceRateLimit(this.verifyRateMap, normalizedMobile, this.verifyRateLimitWindowSeconds, this.verifyRateLimitMaxRequests, 'verify-otp');
 
-    const record = await this.prisma.otpVerification.findUnique({ where: { mobile: normalizedMobile } });
+    const record = this.otpStore.get(normalizedMobile);
     if (!record) {
       return { success: false, message: 'Invalid OTP' };
     }
 
-    if (record.expires_at.getTime() < Date.now()) {
-      await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } });
+    if (record.expiresAt.getTime() < Date.now()) {
+      this.otpStore.delete(normalizedMobile);
       return { success: false, message: 'OTP has expired' };
     }
 
     if (record.attempts >= this.maxAttempts) {
-      await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } });
+      this.otpStore.delete(normalizedMobile);
       return { success: false, message: 'Maximum attempts exceeded' };
     }
 
-    const matches = await bcrypt.compare(otp.trim(), record.otp_hash);
-    if (!matches) {
-      const nextAttempts = record.attempts + 1;
-      await this.prisma.otpVerification.update({
-        where: { mobile: normalizedMobile },
-        data: { attempts: nextAttempts },
-      });
+    if (record.otp !== otp.trim()) {
+      record.attempts += 1;
+      this.otpStore.set(normalizedMobile, record);
 
-      if (nextAttempts >= this.maxAttempts) {
-        await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } });
+      if (record.attempts >= this.maxAttempts) {
+        this.otpStore.delete(normalizedMobile);
         return { success: false, message: 'Maximum attempts exceeded' };
       }
 
       return { success: false, message: 'Invalid OTP' };
     }
 
-    await this.prisma.otpVerification.delete({ where: { mobile: normalizedMobile } });
+    this.otpStore.delete(normalizedMobile);
     return { success: true, message: 'OTP verified successfully' };
   }
 
