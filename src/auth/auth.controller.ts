@@ -6,6 +6,7 @@ import {
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiResponse,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -14,6 +15,8 @@ import { AdminLoginDto } from './dto/admin-login.dto';
 import { UserLoginDto } from './dto/user-login.dto';
 import { LoginResponseDto } from './dto/login-response.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { SendOtpDto } from './dto/send-otp.dto';
+import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { ActorTypesGuard } from './guards/actor-types.guard';
 import { ActorTypes } from './decorators/actor-types.decorator';
@@ -21,11 +24,15 @@ import { CurrentActor } from './decorators/current-actor.decorator';
 import { CurrentActorPayload } from './strategies/jwt.strategy';
 import { ActorType } from '../common/enums';
 import type { Request } from 'express';
+import { OtpService } from '../otp/otp.service';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly otpService: OtpService,
+  ) {}
 
   @Post('admin/login')
   @HttpCode(HttpStatus.OK)
@@ -82,6 +89,28 @@ export class AuthController {
   async userLogin(@Body() dto: UserLoginDto): Promise<{ success: boolean; message: string; data: LoginResponseDto }> {
     const result = await this.authService.loginUser(dto);
     return { success: true, message: 'User login successful', data: result };
+  }
+
+  @Post('send-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send a 6-digit OTP to a valid Indian mobile number via Fast2SMS' })
+  @ApiBody({ type: SendOtpDto })
+  @ApiResponse({ status: 200, description: 'OTP sent successfully', schema: { example: { success: true, message: 'OTP sent successfully' } } })
+  @ApiBadRequestResponse({ description: 'Validation failed' })
+  @ApiResponse({ status: 429, description: 'Resend cooldown or rate limit' })
+  async sendOtp(@Body() dto: SendOtpDto): Promise<{ success: boolean; message: string }> {
+    return this.otpService.sendOtp(dto.mobile);
+  }
+
+  @Post('verify-otp')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify a 6-digit OTP sent to a mobile number' })
+  @ApiBody({ type: VerifyOtpDto })
+  @ApiResponse({ status: 200, description: 'OTP verification outcome', schema: { example: { success: true, message: 'OTP verified successfully' } } })
+  @ApiBadRequestResponse({ description: 'Validation failed' })
+  @ApiResponse({ status: 429, description: 'Rate limit exceeded' })
+  async verifyOtp(@Body() dto: VerifyOtpDto): Promise<{ success: boolean; message: string }> {
+    return this.otpService.verifyOtp(dto.mobile, dto.otp);
   }
 
   @Post('admin/refresh')
