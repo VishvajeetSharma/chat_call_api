@@ -10,6 +10,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -45,6 +46,7 @@ export class AdminController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @Throttle({ 'admin-create': { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Create a new admin user' })
   @ApiCreatedResponse({ description: 'Admin created successfully', type: AdminResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })

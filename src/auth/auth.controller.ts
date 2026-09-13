@@ -10,6 +10,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { UserLoginDto } from './dto/user-login.dto';
@@ -36,6 +37,7 @@ export class AuthController {
 
   @Post('admin/login')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ 'auth-login': { limit: 3, ttl: 60_000 } })
   @ApiOperation({ summary: 'Admin login' })
   @ApiBody({ schema: {
     type: 'object',
@@ -61,6 +63,7 @@ export class AuthController {
 
   @Post('user/login')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ 'auth-login': { limit: 3, ttl: 60_000 } })
   @ApiOperation({ summary: 'User login' })
   @ApiBody({ schema: {
     type: 'object',
@@ -93,6 +96,7 @@ export class AuthController {
 
   @Post('send-otp')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ 'otp-send': { limit: 1, ttl: 60_000 } })
   @ApiOperation({ summary: 'Send a 6-digit OTP to a valid Indian mobile number via Fast2SMS' })
   @ApiBody({ type: SendOtpDto })
   @ApiResponse({ status: 200, description: 'OTP sent successfully', schema: { example: { success: true, message: 'OTP sent successfully' } } })
@@ -104,6 +108,7 @@ export class AuthController {
 
   @Post('verify-otp')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ 'otp-verify': { limit: 3, ttl: 60_000 } })
   @ApiOperation({ summary: 'Verify a 6-digit OTP sent to a mobile number' })
   @ApiBody({ type: VerifyOtpDto })
   @ApiResponse({ status: 200, description: 'OTP verification outcome', schema: { example: { success: true, message: 'OTP verified successfully' } } })

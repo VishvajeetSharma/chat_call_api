@@ -14,6 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -97,6 +98,7 @@ export class UserController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  @Throttle({ 'user-create': { limit: 5, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('profile_picture', imageUploadOptions(PROFILE_PICTURE_SUBFOLDER)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Register a new user (multipart/form-data — supports an optional profile picture file)' })
