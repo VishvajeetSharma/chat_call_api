@@ -10,7 +10,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -41,12 +41,13 @@ const ADMIN_PICTURE_SUBFOLDER = 'admin-pictures';
 
 @ApiTags('Admin')
 @Controller('admins')
+@SkipThrottle({ auth: true }) // Admin routes don't use the auth throttler
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @Throttle({ 'admin-create': { limit: 5, ttl: 60_000 } })
+  @Throttle({ strict: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Create a new admin user' })
   @ApiCreatedResponse({ description: 'Admin created successfully', type: AdminResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
@@ -94,6 +95,7 @@ export class AdminController {
 
   @Patch('change-password')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ strict: { limit: 3, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')

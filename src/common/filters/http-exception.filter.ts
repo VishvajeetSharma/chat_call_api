@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { ThrottlerException } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 
 @Catch()
@@ -20,8 +21,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal server error';
     let error = 'Internal Server Error';
+    let retryAfter: number | undefined;
 
-    if (exception instanceof HttpException) {
+    if (exception instanceof ThrottlerException) {
+      status = HttpStatus.TOO_MANY_REQUESTS;
+      message = 'Too many requests. Please try again later.';
+      error = 'Too Many Requests';
+      // Default retry window of 60 seconds
+      retryAfter = 60;
+      response.setHeader('Retry-After', retryAfter);
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const res = exception.getResponse();
       if (typeof res === 'string') {
@@ -37,13 +46,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
       this.logger.error(exception.message, exception.stack);
     }
 
-    response.status(status).json({
+    const body: Record<string, any> = {
       success: false,
       statusCode: status,
       error,
       message,
       path: request.url,
       timestamp: new Date().toISOString(),
-    });
+    };
+
+    if (retryAfter !== undefined) {
+      body.retryAfter = retryAfter;
+    }
+
+    response.status(status).json(body);
   }
 }

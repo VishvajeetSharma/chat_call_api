@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -26,6 +27,7 @@ import { ActorType } from '../common/enums';
 @ActorTypes(ActorType.ADMIN)
 @ApiForbiddenResponse({ description: 'Only admins can access this resource' })
 @Controller('master-usage-config')
+@SkipThrottle({ auth: true }) // Usage config routes don't use the auth throttler
 export class MasterUsageConfigController {
   constructor(private readonly service: MasterUsageConfigService) {}
 

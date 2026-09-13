@@ -14,7 +14,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -53,6 +53,7 @@ const PROFILE_PICTURE_SUBFOLDER = 'profile-pictures';
 
 @ApiTags('User')
 @Controller('users')
+@SkipThrottle({ auth: true }) // User routes don't use the auth throttler
 export class UserController {
   constructor(
     private readonly userService: UserService,
@@ -61,6 +62,7 @@ export class UserController {
 
   @Get('check-username')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ strict: { limit: 20, ttl: 60_000 } })
   @ApiOperation({ summary: 'Check whether a username is already taken' })
   @ApiOkResponse({ description: 'Existence check result', type: ExistenceCheckResponseDto })
   @ApiBadRequestResponse({ description: 'Validation failed' })
@@ -73,6 +75,7 @@ export class UserController {
 
   @Get('check-mobile')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ strict: { limit: 20, ttl: 60_000 } })
   @ApiOperation({ summary: 'Login-style mobile existence check: existing user receives JWT tokens, otherwise a sign-up message is returned' })
   @ApiOkResponse({ description: 'Existing user login response or not-registered sign-up message' })
   @ApiBadRequestResponse({ description: 'Validation failed' })
@@ -98,7 +101,7 @@ export class UserController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @Throttle({ 'user-create': { limit: 5, ttl: 60_000 } })
+  @Throttle({ strict: { limit: 5, ttl: 60_000 } })
   @UseInterceptors(FileInterceptor('profile_picture', imageUploadOptions(PROFILE_PICTURE_SUBFOLDER)))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Register a new user (multipart/form-data — supports an optional profile picture file)' })

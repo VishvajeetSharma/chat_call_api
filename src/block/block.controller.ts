@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -25,6 +26,7 @@ import { ActorType } from '../common/enums';
 @ActorTypes(ActorType.USER)
 @ApiForbiddenResponse({ description: 'Only users can access this resource' })
 @Controller('blocks')
+@SkipThrottle({ auth: true }) // Block routes don't use the auth throttler
 export class BlockController {
   constructor(private readonly service: BlockService) {}
 

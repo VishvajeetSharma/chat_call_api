@@ -16,12 +16,9 @@ import { HealthController } from './health.controller';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRoot([
-      { name: 'otp-send', ttl: 60_000, limit: 1 },
-      { name: 'otp-verify', ttl: 60_000, limit: 3 },
-      { name: 'auth-login', ttl: 60_000, limit: 3 },
-      { name: 'admin-create', ttl: 60_000, limit: 5 },
-      { name: 'user-create', ttl: 60_000, limit: 5 },
-      { name: 'health', ttl: 60_00, limit: 1 },
+      { name: 'default', ttl: 60_000, limit: 60 },  // baseline: 60 req/min
+      { name: 'strict', ttl: 60_000, limit: 10 },   // writes/mutations: 10 req/min
+      { name: 'auth', ttl: 60_000, limit: 5 },      // auth-sensitive: 5 req/min
     ]),
     PrismaModule,
     AuthModule,

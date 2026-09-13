@@ -10,7 +10,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { AdminLoginDto } from './dto/admin-login.dto';
 import { UserLoginDto } from './dto/user-login.dto';
@@ -29,6 +29,7 @@ import { OtpService } from '../otp/otp.service';
 
 @ApiTags('Auth')
 @Controller('auth')
+@SkipThrottle({ default: true, strict: true }) // Auth routes only use the 'auth' throttler
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
@@ -37,7 +38,7 @@ export class AuthController {
 
   @Post('admin/login')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ 'auth-login': { limit: 3, ttl: 60_000 } })
+  @Throttle({ auth: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Admin login' })
   @ApiBody({ schema: {
     type: 'object',
@@ -63,7 +64,7 @@ export class AuthController {
 
   @Post('user/login')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ 'auth-login': { limit: 3, ttl: 60_000 } })
+  @Throttle({ auth: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'User login' })
   @ApiBody({ schema: {
     type: 'object',
@@ -96,7 +97,7 @@ export class AuthController {
 
   @Post('send-otp')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ 'otp-send': { limit: 1, ttl: 60_000 } })
+  @Throttle({ auth: { limit: 1, ttl: 60_000 } })
   @ApiOperation({ summary: 'Send a 6-digit OTP to a valid Indian mobile number via Fast2SMS' })
   @ApiBody({ type: SendOtpDto })
   @ApiResponse({ status: 200, description: 'OTP sent successfully', schema: { example: { success: true, message: 'OTP sent successfully' } } })
@@ -108,7 +109,7 @@ export class AuthController {
 
   @Post('verify-otp')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ 'otp-verify': { limit: 3, ttl: 60_000 } })
+  @Throttle({ auth: { limit: 5, ttl: 60_000 } })
   @ApiOperation({ summary: 'Verify a 6-digit OTP sent to a mobile number' })
   @ApiBody({ type: VerifyOtpDto })
   @ApiResponse({ status: 200, description: 'OTP verification outcome', schema: { example: { success: true, message: 'OTP verified successfully' } } })
@@ -120,6 +121,7 @@ export class AuthController {
 
   @Post('admin/refresh')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ auth: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Exchange a valid admin refresh token for a new access/refresh token pair' })
   @ApiOkResponse({ description: 'Token refreshed successfully', type: LoginResponseDto })
   @ApiUnauthorizedResponse({ description: 'Invalid or expired refresh token' })
@@ -132,6 +134,7 @@ export class AuthController {
 
   @Post('admin/logout')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ auth: { limit: 10, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard, ActorTypesGuard)
   @ActorTypes(ActorType.ADMIN)
   @ApiBearerAuth('access-token')
@@ -144,6 +147,7 @@ export class AuthController {
   }
 
   @Get('profile')
+  @Throttle({ auth: { limit: 20, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: "Get the current authenticated actor's own profile (admin or user)" })

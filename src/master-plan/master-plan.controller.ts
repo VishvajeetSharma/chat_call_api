@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -24,6 +25,7 @@ import { ActorType } from '../common/enums';
 
 @ApiTags('Master Plans')
 @Controller('master-plans')
+@SkipThrottle({ auth: true }) // Master plan routes don't use the auth throttler
 export class MasterPlanController {
   constructor(private readonly service: MasterPlanService) {}
 

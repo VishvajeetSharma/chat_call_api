@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -25,6 +26,7 @@ import { ActorType } from '../common/enums';
 @ApiTags('Subscriptions')
 @ApiBearerAuth('access-token')
 @Controller('subscriptions')
+@SkipThrottle({ auth: true }) // Subscription routes don't use the auth throttler
 export class SubscriptionController {
   constructor(private readonly service: SubscriptionService) {}
 
