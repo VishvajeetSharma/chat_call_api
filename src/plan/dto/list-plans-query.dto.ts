@@ -3,7 +3,7 @@ import { IsEnum, IsIn, IsOptional } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { SubscriptionStatus } from '../../common/enums';
 
-export class ListSubscriptionsQueryDto extends PaginationQueryDto {
+export class ListPlansQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({
     description: 'Field to sort by',
     default: 'created_at',

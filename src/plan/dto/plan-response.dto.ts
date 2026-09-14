@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Exclude, Expose, Transform } from 'class-transformer';
 
 @Exclude()
-export class SubscriptionResponseDto {
+export class PlanResponseDto {
   @Expose()
   @Transform(({ value }) => value?.toString())
   @ApiProperty({ type: String })

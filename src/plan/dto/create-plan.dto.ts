@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsNumberString, IsOptional, IsString, Min } from 'class-validator';
 import { PaymentMethod, PaymentStatus } from '../../common/enums';
 
-export class CreateSubscriptionDto {
+export class CreatePlanDto {
   @ApiProperty({ description: 'id of the subscriber (users.id)', example: '12' })
   @IsNumberString({}, { message: 'user_id must be a valid numeric id' })
   @IsNotEmpty({ message: 'user_id is required' })
@@ -29,11 +29,7 @@ export class CreateSubscriptionDto {
   @IsEnum(PaymentMethod)
   payment_method?: PaymentMethod;
 
-  @ApiPropertyOptional({
-    enum: PaymentStatus,
-    default: PaymentStatus.PAID,
-    description: 'Defaults to paid for admin-granted subscriptions',
-  })
+  @ApiPropertyOptional({ enum: PaymentStatus, default: PaymentStatus.PAID })
   @IsOptional()
   @IsEnum(PaymentStatus)
   payment_status?: PaymentStatus;
