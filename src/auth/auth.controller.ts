@@ -146,6 +146,20 @@ export class AuthController {
     return { success: true, message: 'Logged out successfully' };
   }
 
+  @Post('user/logout')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ auth: { limit: 10, ttl: 60_000 } })
+  @UseGuards(JwtAuthGuard, ActorTypesGuard)
+  @ActorTypes(ActorType.USER)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Logout the current user — revokes both tokens and saves logout time' })
+  @ApiOkResponse({ description: 'Logged out successfully' })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid token' })
+  async logoutUser(@CurrentActor() actor: CurrentActorPayload): Promise<{ success: boolean; message: string }> {
+    await this.authService.logoutUser(actor.id);
+    return { success: true, message: 'Logged out successfully' };
+  }
+
   @Get('profile')
   @Throttle({ auth: { limit: 20, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)

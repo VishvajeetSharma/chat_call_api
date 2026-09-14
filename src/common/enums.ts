@@ -1,3 +1,18 @@
+export enum DeletedBy {
+  ADMIN = 'admin',
+  SELF = 'self',
+}
+
+export enum LoginWith {
+  OTP = 'otp',
+  PASSWORD = 'password',
+}
+
+export enum LoginDevice {
+  WEB = 'web',
+  MOBILE = 'mobile',
+}
+
 export enum ActorType {
   ADMIN = 'admin',
   USER = 'user',

@@ -8,7 +8,7 @@ import { AdminLoginDto } from './dto/admin-login.dto';
 import { UserLoginDto } from './dto/user-login.dto';
 import { LoginResponseDto } from './dto/login-response.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { ActorType, AccountStatus, UserStatus } from '../common/enums';
+import { ActorType, AccountStatus, UserStatus, LoginWith, LoginDevice } from '../common/enums';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
 import { CurrentActorPayload } from './strategies/jwt.strategy';
 import { AdminResponseDto } from '../admin/dto/admin-response.dto';
@@ -84,7 +84,7 @@ export class AuthService {
     return response;
   }
 
-  async loginUserByMobile(mobile: string): Promise<LoginResponseDto> {
+  async loginUserByMobile(mobile: string, loginIp?: string, loginDevice?: LoginDevice): Promise<LoginResponseDto> {
     const login = await this.prisma.userLogin.findUnique({
       where: { mobile },
       include: { user: true },
@@ -123,7 +123,13 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.userLogin.update({
         where: { id: login.id },
-        data: { failed_login_attempts: 0, refresh_token: hashedRefreshToken },
+        data: {
+          failed_login_attempts: 0,
+          refresh_token: hashedRefreshToken,
+          login_with: LoginWith.OTP as any,
+          login_device_ip: loginIp,
+          login_with_device: loginDevice as any,
+        },
       }),
       this.prisma.userActivity.upsert({
         where: { user_id: login.user.id },
@@ -188,7 +194,13 @@ export class AuthService {
     await this.prisma.$transaction([
       this.prisma.userLogin.update({
         where: { id: login.id },
-        data: { failed_login_attempts: 0, refresh_token: hashedRefreshToken },
+        data: {
+          failed_login_attempts: 0,
+          refresh_token: hashedRefreshToken,
+          login_with: LoginWith.PASSWORD as any,
+          login_device_ip: dto.login_device_ip,
+          login_with_device: dto.login_with_device as any,
+        },
       }),
       this.prisma.userActivity.upsert({
         where: { user_id: login.user.id },
@@ -241,6 +253,22 @@ export class AuthService {
       where: { id: parseId(adminId) },
       data: { refresh_token: null },
     });
+  }
+
+  /** Revokes the user's refresh token and records logout time in user_activity. */
+  async logoutUser(userId: string): Promise<void> {
+    const id = parseId(userId);
+    await this.prisma.$transaction([
+      this.prisma.userLogin.updateMany({
+        where: { user_id: id },
+        data: { refresh_token: null },
+      }),
+      this.prisma.userActivity.upsert({
+        where: { user_id: id },
+        create: { user_id: id, is_online: false, last_logout_at: new Date(), last_active_at: new Date() },
+        update: { is_online: false, last_logout_at: new Date(), last_active_at: new Date() },
+      }),
+    ]);
   }
 
   /**

@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { LoginDevice } from '../../common/enums';
 
 export class UserLoginDto {
   @ApiProperty({ example: 'john_doe', description: 'username or mobile' })
@@ -21,4 +22,15 @@ export class UserLoginDto {
   @MaxLength(128, { message: 'password must not exceed 128 characters' })
   @Matches(/^\S+$/, { message: 'password must not contain whitespace' })
   password!: string;
+
+  @ApiProperty({ required: false, example: '192.168.1.1' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(45)
+  login_device_ip?: string;
+
+  @ApiProperty({ required: false, enum: LoginDevice })
+  @IsOptional()
+  @IsEnum(LoginDevice)
+  login_with_device?: LoginDevice;
 }

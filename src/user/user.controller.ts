@@ -309,6 +309,20 @@ export class UserController {
     return { success: true, message: 'User restored successfully', data };
   }
 
+  @Delete('me')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, ActorTypesGuard)
+  @ActorTypes(ActorType.USER)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Delete own account (user only) — status -> deleted, session revoked' })
+  @ApiOkResponse({ description: 'Account deleted successfully' })
+  @ApiForbiddenResponse({ description: 'Only users can access this endpoint' })
+  @ApiConflictResponse({ description: 'Account is already deleted' })
+  async deleteSelf(@CurrentActor() actor: CurrentActorPayload): Promise<{ success: boolean; message: string }> {
+    await this.userService.deleteSelf(actor);
+    return { success: true, message: 'Account deleted successfully' };
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard, ActorTypesGuard)

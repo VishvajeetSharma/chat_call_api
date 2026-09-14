@@ -14,7 +14,7 @@ import { UpdateUserByAdminDto } from './dto/update-user-by-admin.dto';
 import { BlockUserByAdminDto } from './dto/block-user-by-admin.dto';
 import { buildPrefixCode, genderToPrefixLetter } from '../common/utils/id-prefix.util';
 import { parseId } from '../common/utils/parse-id.util';
-import { ActorType, Gender, UserStatus } from '../common/enums';
+import { ActorType, Gender, UserStatus, DeletedBy, AccountStatus } from '../common/enums';
 import { CurrentActorPayload } from '../auth/strategies/jwt.strategy';
 
 @Injectable()
@@ -314,6 +314,22 @@ export class UserService {
     });
   }
 
+  /** User: soft-deletes their own account (status -> deleted, deleted_by -> self, refresh_token revoked). */
+  async deleteSelf(actor: CurrentActorPayload): Promise<void> {
+    const id = parseId(actor.id);
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.status === UserStatus.DELETED) throw new ConflictException('Account is already deleted');
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id },
+        data: { status: UserStatus.DELETED as any, deleted_at: new Date(), deleted_by: DeletedBy.SELF as any },
+      }),
+      this.prisma.userLogin.updateMany({ where: { user_id: id }, data: { refresh_token: null, status: AccountStatus.INACTIVE as any } }),
+    ]);
+  }
+
   /** Admin: soft-delete. Also revokes the refresh token so any existing session is invalidated. */
   async deleteByAdmin(userId: string): Promise<void> {
     const id = parseId(userId);
@@ -328,7 +344,7 @@ export class UserService {
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id },
-        data: { status: UserStatus.DELETED as any, deleted_at: new Date() },
+        data: { status: UserStatus.DELETED as any, deleted_at: new Date(), deleted_by: DeletedBy.ADMIN as any },
       }),
       this.prisma.userLogin.updateMany({ where: { user_id: id }, data: { refresh_token: null } }),
     ]);
@@ -389,6 +405,9 @@ export class UserService {
       is_mobile_verified: login?.is_mobile_verified,
       failed_login_attempts: login?.failed_login_attempts,
       login_status: login?.status,
+      login_with: login?.login_with,
+      login_device_ip: login?.login_device_ip,
+      login_with_device: login?.login_with_device,
       is_online: activity?.is_online,
       last_seen_at: activity?.last_seen_at,
       last_login_at: activity?.last_login_at,
