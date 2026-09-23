@@ -9,24 +9,27 @@ datasource db {
 
 /// Stores only user profile information (table 4 of the spec).
 model User {
-  id              BigInt         @id @default(autoincrement())
-  id_with_prefix  String         @unique @db.VarChar(20)
-  username        String         @unique @db.VarChar(50)
-  full_name       String         @db.VarChar(100)
-  gender          Gender
-  profile_picture String?
-  bio             String?        @db.VarChar(255)
-  status          UserStatus     @default(pending_verification)
-  deleted_by      DeletedBy?
-  created_at      DateTime       @default(now())
-  updated_at      DateTime?      @updatedAt
-  deleted_at      DateTime?
-  blocked_at      DateTime?
-  blocksMade      Blacklist[]    @relation("BlockedByUser")
-  blocksReceived  Blacklist[]    @relation("BlockedUser")
-  subscriptions   Subscription[]
-  activity        UserActivity?
-  login           UserLogin?
+  id                 BigInt             @id @default(autoincrement())
+  id_with_prefix     String             @unique @db.VarChar(20)
+  username           String             @unique @db.VarChar(50)
+  full_name          String             @db.VarChar(100)
+  gender             Gender
+  profile_picture    String?
+  bio                String?            @db.VarChar(255)
+  status             UserStatus         @default(pending_verification)
+  created_at         DateTime           @default(now())
+  updated_at         DateTime?          @updatedAt
+  deleted_at         DateTime?
+  blocked_at         DateTime?
+  deleted_by         DeletedBy?
+  blocksMade         Blacklist[]        @relation("BlockedByUser")
+  blocksReceived     Blacklist[]        @relation("BlockedUser")
+  payments           Payment[]
+  subscriptions      Subscription[]
+  token_transactions TokenTransaction[]
+  activity           UserActivity?
+  login              UserLogin?
+  token_balances     UserTokenBalance[]
 
   @@map("users")
 }
@@ -41,12 +44,12 @@ model UserLogin {
   is_mobile_verified    Boolean       @default(false)
   failed_login_attempts Int           @default(0)
   refresh_token         String?
-  login_with            LoginWith?
-  login_device_ip       String?       @db.VarChar(45)
-  login_with_device     LoginDevice?
   status                AccountStatus @default(active)
   created_at            DateTime      @default(now())
   updated_at            DateTime?     @updatedAt
+  login_device_ip       String?       @db.VarChar(45)
+  login_with            LoginWith?
+  login_with_device     LoginDevice?
   user                  User          @relation(fields: [user_id], references: [id])
 
   @@map("user_login")
@@ -157,29 +160,108 @@ model MasterPlan {
   @@map("master_plans")
 }
 
-/// Stores every purchased subscription (table 3).
+/// Stores snapshot of every purchased subscription with historical data guarantee.
 model Subscription {
+  id                  BigInt             @id @default(autoincrement())
+  user_id             BigInt
+  plan_id             BigInt
+  plan_name           String             @db.VarChar(100)
+  payment_status      PaymentStatus      @default(pending)
+  status              SubscriptionStatus @default(pending)
+  created_at          DateTime           @default(now())
+  updated_at          DateTime?          @updatedAt
+  discount_percentage Decimal?           @db.Decimal(5, 2)
+  end_at              DateTime?
+  plan_price          Decimal            @default(0) @db.Decimal(10, 2)
+  plan_tokens         Int                @default(0)
+  purchase_price      Decimal            @default(0) @db.Decimal(10, 2)
+  purchased_at        DateTime?
+  start_at            DateTime?
+  validity_days       Int                @default(0)
+  payments            Payment[]
+  plan                MasterPlan         @relation(fields: [plan_id], references: [id])
+  user                User               @relation(fields: [user_id], references: [id])
+  token_transactions  TokenTransaction[]
+  token_balances      UserTokenBalance[]
+
+  @@index([user_id])
+  @@index([plan_id])
+  @@index([status])
+  @@index([payment_status])
+  @@index([start_at, end_at])
+  @@map("subscriptions")
+}
+
+/// Tracks per-subscription token balances separately from the users table.
+model UserTokenBalance {
   id               BigInt             @id @default(autoincrement())
   user_id          BigInt
-  plan_id          BigInt
-  plan_name        String             @db.VarChar(100)
-  amount_paid      Decimal            @db.Decimal(10, 2)
-  payment_id       String?            @db.VarChar(100)
-  payment_method   PaymentMethod
-  payment_status   PaymentStatus      @default(pending)
+  subscription_id  BigInt
   total_tokens     Int
+  used_tokens      Int                @default(0)
   remaining_tokens Int
-  start_date       DateTime
-  expiry_date      DateTime
-  auto_renew       Boolean            @default(false)
-  status           SubscriptionStatus @default(active)
-  cancelled_at     DateTime?
   created_at       DateTime           @default(now())
   updated_at       DateTime?          @updatedAt
-  plan             MasterPlan         @relation(fields: [plan_id], references: [id])
+  transactions     TokenTransaction[]
+  subscription     Subscription       @relation(fields: [subscription_id], references: [id])
   user             User               @relation(fields: [user_id], references: [id])
 
-  @@map("subscriptions")
+  @@index([user_id])
+  @@index([subscription_id])
+  @@map("user_token_balances")
+}
+
+/// Ledger tracking all token credit, debit, refund, and adjustment transactions.
+model TokenTransaction {
+  id               BigInt           @id @default(autoincrement())
+  user_id          BigInt
+  subscription_id  BigInt
+  token_balance_id BigInt
+  type             TransactionType
+  amount           Int
+  balance_before   Int
+  balance_after    Int
+  reference_type   ReferenceType?
+  reference_id     String?          @db.VarChar(100)
+  description      String?          @db.VarChar(255)
+  created_at       DateTime         @default(now())
+  subscription     Subscription     @relation(fields: [subscription_id], references: [id])
+  token_balance    UserTokenBalance @relation(fields: [token_balance_id], references: [id])
+  user             User             @relation(fields: [user_id], references: [id])
+
+  @@index([user_id])
+  @@index([subscription_id])
+  @@index([token_balance_id])
+  @@index([reference_type, reference_id])
+  @@map("token_transactions")
+}
+
+/// Stores payment records independently from subscriptions.
+model Payment {
+  id                 BigInt         @id @default(autoincrement())
+  user_id            BigInt
+  subscription_id    BigInt?
+  amount             Decimal        @db.Decimal(10, 2)
+  currency           String         @default("INR") @db.VarChar(10)
+  payment_gateway    String         @default("razorpay") @db.VarChar(50)
+  gateway_order_id   String?        @unique @db.VarChar(100)
+  gateway_payment_id String?        @unique @db.VarChar(100)
+  gateway_signature  String?        @db.VarChar(255)
+  payment_method     PaymentMethod?
+  status             PaymentStatus  @default(pending)
+  paid_at            DateTime?
+  failed_at          DateTime?
+  created_at         DateTime       @default(now())
+  updated_at         DateTime?      @updatedAt
+  subscription       Subscription?  @relation(fields: [subscription_id], references: [id])
+  user               User           @relation(fields: [user_id], references: [id])
+
+  @@index([user_id])
+  @@index([subscription_id])
+  @@index([status])
+  @@index([gateway_order_id])
+  @@index([gateway_payment_id])
+  @@map("payments")
 }
 
 model otp_verification {
@@ -273,8 +355,24 @@ enum PaymentStatus {
 }
 
 enum SubscriptionStatus {
+  pending
   active
   expired
   cancelled
-  suspended
+  failed
+}
+
+enum TransactionType {
+  credit
+  debit
+  refund
+  adjustment
+}
+
+enum ReferenceType {
+  subscription
+  call
+  chat
+  admin_adjustment
+  refund
 }

@@ -75,8 +75,24 @@ export enum PaymentStatus {
 }
 
 export enum SubscriptionStatus {
+  PENDING = 'pending',
   ACTIVE = 'active',
   EXPIRED = 'expired',
   CANCELLED = 'cancelled',
-  SUSPENDED = 'suspended',
+  FAILED = 'failed',
+}
+
+export enum TransactionType {
+  CREDIT = 'credit',
+  DEBIT = 'debit',
+  REFUND = 'refund',
+  ADJUSTMENT = 'adjustment',
+}
+
+export enum ReferenceType {
+  SUBSCRIPTION = 'subscription',
+  CALL = 'call',
+  CHAT = 'chat',
+  ADMIN_ADJUSTMENT = 'admin_adjustment',
+  REFUND = 'refund',
 }

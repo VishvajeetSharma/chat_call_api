@@ -8,7 +8,9 @@ import { AdminModule } from './admin/admin.module';
 import { UserModule } from './user/user.module';
 import { MasterTokenConfigModule } from './master-token-config/master-token-config.module';
 import { MasterPlanModule } from './master-plan/master-plan.module';
-import { PlanModule } from './plan/plan.module';
+import { SubscriptionModule } from './subscription/subscription.module';
+import { PaymentModule } from './payment/payment.module';
+import { TokenModule } from './token/token.module';
 import { BlockModule } from './block/block.module';
 import { HealthController } from './health.controller';
 
@@ -26,7 +28,9 @@ import { HealthController } from './health.controller';
     UserModule,
     MasterTokenConfigModule,
     MasterPlanModule,
-    PlanModule,
+    SubscriptionModule,
+    PaymentModule,
+    TokenModule,
     BlockModule,
   ],
   controllers: [HealthController],
